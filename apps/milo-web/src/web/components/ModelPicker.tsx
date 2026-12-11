@@ -8,6 +8,7 @@ import { useState } from "react";
 import type { ModelSummary } from "../../contract/api.ts";
 import { setThinkingLevel, switchModel } from "../api.ts";
 import { formatTokenCount, groupByProvider, THINKING_LABELS } from "../lib/models.ts";
+import { isAllowedProvider } from "../lib/provider-allowlist.ts";
 import { useStore } from "../store.ts";
 import {
 	DropdownMenu,
@@ -32,17 +33,18 @@ export function ModelPicker() {
 	const [busy, setBusy] = useState(false);
 
 	const current = models.find((item) => item.provider === provider && item.id === model);
-	const label = current?.name ?? (model.length > 0 ? model : "选择模型");
+	// A model outside the allowlist is not selectable here; the chip falls back to
+	// the placeholder instead of echoing a raw id the user cannot act on.
+	const label = current?.name ?? (isAllowedProvider(provider ?? "") && model.length > 0 ? model : "选择模型");
 	const providerStatus = new Map(providers.map((entry) => [entry.id, entry]));
-	const configuredProviders = providers.filter((entry) => entry.configured).length;
-	// An unconfigured provider contributes its whole catalog (hundreds of models)
-	// and none of them can run. Keep configured providers plus the running one.
-	const groups = groupByProvider(models).filter(
-		([providerId]) => providerId === provider || providerStatus.get(providerId)?.configured === true,
+	// Only the allowlisted providers are surfaced; an unconfigured one among them
+	// still contributes its models (marked 未配置) so the user can fill in a key.
+	const visibleProviders = providers.filter(
+		(entry) => isAllowedProvider(entry.id) || entry.id === provider,
 	);
-	const hiddenProviders = providers.filter(
-		(entry) => !entry.configured && entry.id !== provider,
-	).length;
+	const configuredProviders = visibleProviders.filter((entry) => entry.configured).length;
+	const visibleProviderIds = new Set(visibleProviders.map((entry) => entry.id));
+	const groups = groupByProvider(models).filter(([providerId]) => visibleProviderIds.has(providerId));
 
 	const choose = async (target: ModelSummary): Promise<void> => {
 		if (busy || (target.provider === provider && target.id === model)) return;
@@ -160,8 +162,7 @@ export function ModelPicker() {
 						</div>
 					) : null}
 					<div className="text-[11px] leading-4 text-muted-foreground/80">
-						{configuredProviders}/{providers.length} 个提供方已配置凭证
-						{hiddenProviders > 0 ? ` · 另有 ${hiddenProviders} 个未配置，已隐藏其模型` : ""}
+						{configuredProviders}/{visibleProviders.length} 个提供方已配置凭证
 					</div>
 				</div>
 			</DropdownMenuContent>

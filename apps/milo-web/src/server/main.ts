@@ -77,6 +77,22 @@ async function currentSession(): Promise<HostedSession> {
 
 app.get("/api/v1/sessions", async (c) => c.json(await host.list()));
 
+// Workspace: the cwd every new session is created under.
+app.get("/api/v1/workspace", (c) => c.json({ cwd: host.cwd }));
+
+app.post("/api/v1/workspace", async (c) => {
+	const body = (await c.req.json().catch(() => ({}))) as { cwd?: unknown };
+	if (typeof body.cwd !== "string" || body.cwd.trim().length === 0) {
+		return c.json({ error: "请提供工作区路径" }, 400);
+	}
+	try {
+		const hosted = await host.switchCwd(body.cwd.trim());
+		return c.json(hosted.snapshot());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
 app.post("/api/v1/sessions", async (c) => {
 	try {
 		return c.json((await host.create()).snapshot(), 201);

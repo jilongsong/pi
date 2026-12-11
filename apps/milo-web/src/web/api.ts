@@ -40,6 +40,14 @@ export async function fetchSessions(): Promise<SessionsResponse> {
 	return (await request("/api/v1/sessions")).json() as Promise<SessionsResponse>;
 }
 
+export async function fetchWorkspace(): Promise<{ cwd: string }> {
+	return (await request("/api/v1/workspace")).json() as Promise<{ cwd: string }>;
+}
+
+export async function switchWorkspace(cwd: string): Promise<SessionSnapshot> {
+	return (await post("/api/v1/workspace", { cwd })).json() as Promise<SessionSnapshot>;
+}
+
 export async function createSession(): Promise<SessionSnapshot> {
 	return (await post("/api/v1/sessions")).json() as Promise<SessionSnapshot>;
 }

@@ -20,6 +20,7 @@ import type {
 	UiRetry,
 	UiTool,
 } from "../contract/events.ts";
+import { isAllowedProvider } from "./lib/provider-allowlist.ts";
 
 const MAX_TOOL_OUTPUT = 12_000;
 const MAX_TOOL_ROWS = 500;
@@ -175,10 +176,14 @@ export const useStore = create<State>((set, get) => ({
 	},
 
 	setModels(response) {
+		// The page only surfaces the allowlisted providers; everything else in the
+		// kernel catalog stays out of the store so no view can render it.
 		set({
-			models: response.models,
-			providers: response.providers,
-			...(response.current ? { model: response.current.id, modelProvider: response.current.provider } : {}),
+			models: response.models.filter((model) => isAllowedProvider(model.provider)),
+			providers: response.providers.filter((entry) => isAllowedProvider(entry.id)),
+			...(response.current && isAllowedProvider(response.current.provider)
+				? { model: response.current.id, modelProvider: response.current.provider }
+				: {}),
 		});
 	},
 

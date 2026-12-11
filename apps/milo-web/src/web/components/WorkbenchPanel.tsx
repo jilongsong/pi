@@ -11,6 +11,7 @@ import { useSessionActions } from "../lib/useSessionActions.ts";
 import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
 import { SessionMenu } from "./SessionMenu.tsx";
+import { WorkspaceSection } from "./WorkspaceSection.tsx";
 
 const DAY = 86_400_000;
 
@@ -74,11 +75,11 @@ function SessionRow({
 				title={session.title}
 				onClick={onOpen}
 				className={cn(
-					"group flex w-full flex-col gap-[3px] rounded-[10px] px-2.5 py-2 pr-9 text-left",
+					"group flex w-full flex-col gap-[3px] rounded-[9px] px-2.5 py-2 pr-9 text-left",
 					"transition-all duration-200 ease-apple disabled:cursor-default",
 					active
-						? "bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06),0_8px_20px_-14px_rgba(0,0,0,0.35)] dark:bg-white/[0.1]"
-						: "hover:bg-white/60 dark:hover:bg-white/[0.06]",
+						? "bg-white text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-white/[0.12] dark:shadow-none"
+						: "text-muted-foreground hover:bg-white/60 hover:text-foreground dark:hover:bg-white/[0.06]",
 				)}
 			>
 				<span className="flex min-w-0 items-center gap-1.5">
@@ -158,6 +159,7 @@ function SessionsTab() {
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
+			<WorkspaceSection />
 			<div className="relative shrink-0 px-1.5 pb-1.5">
 				<Search className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
 				<input
@@ -225,7 +227,7 @@ function TabStrip({ active, onChange }: { active: PanelTab; onChange: (tab: Pane
 		<div
 			role="tablist"
 			aria-label="右侧面板"
-			className="flex h-8 w-full max-w-[420px] items-center gap-0.5 rounded-[10px] bg-white/55 p-[3px] dark:bg-white/[0.05]"
+			className="flex h-9 w-full max-w-[420px] items-center gap-1 rounded-[9px] bg-white/55 p-[3px] dark:bg-white/[0.05]"
 		>
 			{TABS.map(({ id, label, icon: Icon }) => {
 				const selected = id === active;
@@ -239,11 +241,11 @@ function TabStrip({ active, onChange }: { active: PanelTab; onChange: (tab: Pane
 						onClick={() => onChange(id)}
 						aria-selected={selected}
 						className={cn(
-							"flex h-[26px] flex-1 items-center justify-center gap-1.5 rounded-[8px]",
+							"flex h-[27px] flex-1 items-center justify-center gap-1.5 rounded-[9px]",
 							"text-[11.5px] leading-4 transition-all duration-200 ease-apple",
 							selected
-								? "bg-white font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:bg-white/[0.12] dark:shadow-none"
-								: "text-muted-foreground hover:text-foreground",
+								? "bg-white font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-white/[0.12] dark:shadow-none"
+								: "text-muted-foreground hover:bg-white/60 hover:text-foreground dark:hover:bg-white/[0.06]",
 						)}
 					>
 						<Icon className="size-3.5 shrink-0" />

@@ -31,6 +31,7 @@ import {
 	updateModelProvider,
 } from "../api.ts";
 import { formatTokenCount, THINKING_LABELS } from "../lib/models.ts";
+import { isAllowedProvider } from "../lib/provider-allowlist.ts";
 import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
 import { Badge } from "../ui/components/badge.tsx";
@@ -122,7 +123,9 @@ export function ModelSettings({ active }: { active: boolean }) {
 	);
 
 	const applySettings = useCallback((response: ModelSettingsResponse) => {
-		setProviders(response.providers);
+		// The settings page manages only the allowlisted providers; the rest of the
+		// kernel catalog stays hidden even though the kernel still knows it.
+		setProviders(response.providers.filter((entry) => isAllowedProvider(entry.id)));
 	}, []);
 
 	const loadSettings = useCallback(async () => {

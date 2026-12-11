@@ -1,6 +1,9 @@
 // The permanent left navigation: brand, the single primary action, the two
-// workbench entries and the current folder. Session history lives in the right
-// panel; this column never turns into a list.
+// workbench entries, and the settings entry. Session history and the workspace
+// live in the right panel; this column never turns into a list.
+//
+// Visual language mirrors the system settings nav: every row is a `NavItem`
+// with the same radius, hover, and spacing so the column reads as one family.
 import { ChevronRight, LibraryBig, Plus, Settings, Workflow, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useSessionActions } from "../lib/useSessionActions.ts";
@@ -17,21 +20,25 @@ function NavItem({
 	label,
 	hint,
 	open,
+	onClick,
 }: {
 	icon: LucideIcon;
 	label: string;
 	hint: string;
 	open: boolean;
+	onClick?: () => void;
 }) {
 	return (
 		<button
 			type="button"
 			title={open ? hint : label}
+			onClick={onClick}
 			className={cn(
-				"group flex h-9 w-full items-center gap-2.5 rounded-[10px] text-[13px] text-muted-foreground",
-				"transition-all duration-200 ease-apple hover:bg-white/70 hover:text-foreground",
-				"hover:shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:hover:bg-white/[0.07] dark:hover:shadow-none",
-				open ? "px-2" : "justify-center px-0",
+				"group flex h-9 w-full items-center gap-2.5 rounded-[9px] text-[12.5px]",
+				"transition-colors duration-200 hover:bg-white/60 hover:text-foreground",
+				"dark:hover:bg-white/[0.06]",
+				"text-muted-foreground",
+				open ? "px-2.5" : "justify-center px-0",
 			)}
 		>
 			<span className={ICON_TILE}>
@@ -95,7 +102,7 @@ export function Sidebar({ open }: { open: boolean }) {
 
 			<nav className="mt-5 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5">
 				{open ? (
-					<div className="px-2 pb-1.5 text-[10px] font-medium uppercase leading-4 tracking-[0.14em] text-muted-foreground/60">
+					<div className="px-2.5 pb-1.5 text-[10px] font-medium uppercase leading-4 tracking-[0.14em] text-muted-foreground/60">
 						工作台
 					</div>
 				) : null}
@@ -104,26 +111,13 @@ export function Sidebar({ open }: { open: boolean }) {
 			</nav>
 
 			<div className="p-2.5">
-				<button
-					type="button"
-					aria-label="系统设置"
-					title="系统设置：主题与模型"
+				<NavItem
+					icon={Settings}
+					label="系统设置"
+					hint="主题与模型"
+					open={open}
 					onClick={() => setSettingsOpen(true)}
-					className={cn(
-						"group flex w-full items-center gap-2 rounded-[12px] bg-white/60 text-muted-foreground transition-colors duration-200 hover:bg-white/85 hover:text-foreground dark:bg-white/[0.05] dark:hover:bg-white/[0.08]",
-						open ? "px-2 py-2" : "justify-center px-0 py-1.5",
-					)}
-				>
-					<span className="grid size-7 shrink-0 place-items-center rounded-[8px] bg-gradient-to-br from-[#f1f5f9] to-[#e2e8f0] text-[#64748b] transition-colors group-hover:text-foreground dark:from-[#22252b] dark:to-[#1a1c21] dark:text-[#a1a1aa]">
-						<Settings className="size-3.5 transition-transform duration-300 group-hover:rotate-45" />
-					</span>
-					{open ? (
-						<div className="min-w-0 flex-1 text-left">
-							<div className="truncate text-[12px] font-medium leading-4">系统设置</div>
-							<div className="truncate text-[10px] leading-3.5 text-muted-foreground/80">主题与模型</div>
-						</div>
-					) : null}
-				</button>
+				/>
 			</div>
 
 			<SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />

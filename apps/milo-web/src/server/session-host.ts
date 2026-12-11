@@ -7,8 +7,9 @@
 // its events into a snapshot-able view state, and owns the approval broker.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
 	type AgentSession,
 	type AgentSessionEvent,
@@ -655,6 +656,30 @@ export class SessionHost {
 
 	get cwd(): string {
 		return this.#cwd;
+	}
+
+	/**
+	 * Point the host at a different workspace: validate the path, drop the empty
+	 * session it replaces, create a fresh session under the new cwd, and make it
+	 * current. Sessions that already hold messages stay alive — the page can keep
+	 * looking at them; only the default cwd for new sessions changes.
+	 */
+	async switchCwd(cwd: string): Promise<HostedSession> {
+		const resolved = resolve(cwd);
+		let stats;
+		try {
+			stats = await stat(resolved);
+		} catch {
+			throw new Error(`工作区不存在：${resolved}`);
+		}
+		if (!stats.isDirectory()) throw new Error(`工作区不是目录：${resolved}`);
+		if (resolved === this.#cwd) return this.#current();
+		const previousId = this.#currentId;
+		this.#cwd = resolved;
+		const hosted = await this.create();
+		await this.#dropEmpty(previousId, hosted.id);
+		this.broadcastGlobal({ kind: "sessions_changed" });
+		return hosted;
 	}
 
 	get currentId(): string | null {
