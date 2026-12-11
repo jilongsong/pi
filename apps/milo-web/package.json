@@ -1,0 +1,51 @@
+{
+  "name": "@earendil-works/milo-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "node --watch src/server/main.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node src/server/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "file:../../packages/coding-agent",
+    "@hono/node-server": "2.1.11",
+    "@radix-ui/react-checkbox": "1.4.4",
+    "@radix-ui/react-dialog": "1.3.4",
+    "@radix-ui/react-dropdown-menu": "2.2.4",
+    "@radix-ui/react-popover": "1.3.4",
+    "@radix-ui/react-radio-group": "1.5.4",
+    "@radix-ui/react-select": "2.4.4",
+    "@radix-ui/react-separator": "1.2.3",
+    "@radix-ui/react-slot": "1.5.3",
+    "@radix-ui/react-tabs": "1.2.4",
+    "@radix-ui/react-toast": "1.3.4",
+    "@radix-ui/react-tooltip": "1.4.4",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "hono": "5.0.0",
+    "liquid-glass-react": "1.1.1",
+    "lucide-react": "1.89.0",
+    "marked": "18.0.11",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "tailwind-merge": "3.7.3",
+    "tw-animate-css": "1.4.0",
+    "zod": "4.6.7",
+    "zustand": "5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  }
+}

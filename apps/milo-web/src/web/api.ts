@@ -1,0 +1,243 @@
+import type {
+	ApprovalDecision,
+	ModelEdit,
+	ModelProviderPatch,
+	ModelsResponse,
+	ModelSettingsResponse,
+	ModelSummary,
+	RegenerateResponse,
+	RemoteModel,
+	SessionSnapshot,
+	SessionsResponse,
+	ToolInfo,
+	TreeResponse,
+} from "../contract/api.ts";
+
+async function request(path: string, init?: RequestInit): Promise<Response> {
+	const response = await fetch(path, init);
+	if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
+	return response;
+}
+
+function post(path: string, body?: unknown): Promise<Response> {
+	return request(path, {
+		method: "POST",
+		...(body === undefined
+			? {}
+			: { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+	});
+}
+
+function sessionPath(id: string, suffix = ""): string {
+	return `/api/v1/sessions/${encodeURIComponent(id)}${suffix}`;
+}
+
+export async function fetchSnapshot(id: string): Promise<SessionSnapshot> {
+	return (await request(sessionPath(id))).json() as Promise<SessionSnapshot>;
+}
+
+export async function fetchSessions(): Promise<SessionsResponse> {
+	return (await request("/api/v1/sessions")).json() as Promise<SessionsResponse>;
+}
+
+export async function createSession(): Promise<SessionSnapshot> {
+	return (await post("/api/v1/sessions")).json() as Promise<SessionSnapshot>;
+}
+
+/** Ensure the server has a runtime for this session; it never aborts another session's run. */
+export async function openSession(id: string): Promise<SessionSnapshot> {
+	return (await post(sessionPath(id, "/open"))).json() as Promise<SessionSnapshot>;
+}
+
+export async function sendPrompt(
+	id: string,
+	text: string,
+	streamingBehavior?: "steer" | "followUp",
+): Promise<void> {
+	await post(sessionPath(id, "/prompt"), { text, streamingBehavior });
+}
+
+export async function abortTurn(id: string): Promise<void> {
+	await post(sessionPath(id, "/abort"));
+}
+
+export async function switchModel(
+	id: string,
+	provider: string,
+	model: string,
+	persist = true,
+): Promise<{ model: ModelSummary; snapshot: SessionSnapshot }> {
+	const response = await post(sessionPath(id, "/model"), { provider, id: model, persist });
+	return (await response.json()) as { model: ModelSummary; snapshot: SessionSnapshot };
+}
+
+export async function setThinkingLevel(
+	id: string,
+	level: string,
+	persist = true,
+): Promise<SessionSnapshot> {
+	const response = await post(sessionPath(id, "/thinking"), { level, persist });
+	const body = (await response.json()) as { snapshot: SessionSnapshot };
+	return body.snapshot;
+}
+
+export async function renameSession(id: string, name: string): Promise<void> {
+	await request(sessionPath(id), {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ name }),
+	});
+}
+
+export async function deleteSession(id: string): Promise<void> {
+	await request(sessionPath(id), { method: "DELETE" });
+}
+
+export async function forkSession(
+	id: string,
+	entryId: string,
+	position: "before" | "at" = "before",
+): Promise<SessionSnapshot> {
+	return (await post(sessionPath(id, "/fork"), { entryId, position })).json() as Promise<SessionSnapshot>;
+}
+
+export async function editMessage(
+	id: string,
+	entryId: string,
+	content: string,
+	resend = true,
+): Promise<SessionSnapshot> {
+	return (
+		await post(sessionPath(id, `/messages/${encodeURIComponent(entryId)}/edit`), { content, resend })
+	).json() as Promise<SessionSnapshot>;
+}
+
+export async function regenerate(id: string, entryId: string): Promise<RegenerateResponse> {
+	return (await post(sessionPath(id, `/messages/${encodeURIComponent(entryId)}/regenerate`))).json() as Promise<RegenerateResponse>;
+}
+
+export async function omitMessage(id: string, entryId: string): Promise<SessionSnapshot> {
+	return (await post(sessionPath(id, `/messages/${encodeURIComponent(entryId)}/omit`))).json() as Promise<SessionSnapshot>;
+}
+
+export async function navigateTree(
+	id: string,
+	entryId: string,
+	summarize = false,
+): Promise<SessionSnapshot> {
+	return (await post(sessionPath(id, "/navigate"), { entryId, summarize })).json() as Promise<SessionSnapshot>;
+}
+
+export async function compactSession(id: string, instructions?: string): Promise<SessionSnapshot> {
+	return (await post(sessionPath(id, "/compact"), instructions ? { instructions } : {})).json() as Promise<SessionSnapshot>;
+}
+
+export async function clearQueue(id: string): Promise<SessionSnapshot> {
+	return (await post(sessionPath(id, "/queue/clear"))).json() as Promise<SessionSnapshot>;
+}
+
+export async function fetchTree(id: string): Promise<TreeResponse> {
+	return (await request(sessionPath(id, "/tree"))).json() as Promise<TreeResponse>;
+}
+
+export async function fetchTools(id: string): Promise<ToolInfo[]> {
+	const body = (await (await request(sessionPath(id, "/tools"))).json()) as { tools: ToolInfo[] };
+	return body.tools;
+}
+
+export async function setTools(id: string, names: string[]): Promise<void> {
+	await post(sessionPath(id, "/tools"), { names });
+}
+
+export async function setTrust(id: string, trusted: boolean): Promise<SessionSnapshot> {
+	return (await post(sessionPath(id, "/trust"), { trusted })).json() as Promise<SessionSnapshot>;
+}
+
+export async function decideApproval(
+	id: string,
+	approvalId: string,
+	decision: ApprovalDecision,
+): Promise<void> {
+	await post(sessionPath(id, `/approvals/${encodeURIComponent(approvalId)}`), { decision });
+}
+
+/** A URL the browser can download directly; the server sets Content-Disposition. */
+export function exportUrl(id: string, format: "html" | "jsonl"): string {
+	return sessionPath(id, `/export?format=${format}`);
+}
+
+/** Every model the kernel can run for a session, with auth availability and provider state. */
+export async function fetchModels(id: string): Promise<ModelsResponse> {
+	return (await request(sessionPath(id, "/models"))).json() as Promise<ModelsResponse>;
+}
+
+export async function fetchModelSettings(): Promise<ModelSettingsResponse> {
+	return (await request("/api/v1/model-settings")).json() as Promise<ModelSettingsResponse>;
+}
+
+export async function updateModelProvider(
+	provider: string,
+	patch: ModelProviderPatch,
+): Promise<ModelSettingsResponse> {
+	const response = await request(`/api/v1/model-settings/providers/${encodeURIComponent(provider)}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(patch),
+	});
+	return (await response.json()) as ModelSettingsResponse;
+}
+
+export async function editModelConfig(
+	provider: string,
+	model: string,
+	patch: ModelEdit,
+): Promise<ModelSettingsResponse> {
+	const response = await request(
+		`/api/v1/model-settings/providers/${encodeURIComponent(provider)}/models/${encodeURIComponent(model)}`,
+		{
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(patch),
+		},
+	);
+	return (await response.json()) as ModelSettingsResponse;
+}
+
+export async function deleteModelConfig(provider: string, model: string): Promise<ModelSettingsResponse> {
+	const response = await request(
+		`/api/v1/model-settings/providers/${encodeURIComponent(provider)}/models/${encodeURIComponent(model)}`,
+		{ method: "DELETE" },
+	);
+	return (await response.json()) as ModelSettingsResponse;
+}
+
+export async function fetchProviderModels(provider: string): Promise<RemoteModel[]> {
+	const response = await post(
+		`/api/v1/model-settings/providers/${encodeURIComponent(provider)}/fetch-models`,
+	);
+	const body = (await response.json()) as { models: RemoteModel[] };
+	return body.models;
+}
+
+export async function importProviderModels(
+	provider: string,
+	models: RemoteModel[],
+): Promise<ModelSettingsResponse & { imported: number; skipped: number }> {
+	const response = await post(
+		`/api/v1/model-settings/providers/${encodeURIComponent(provider)}/import-models`,
+		{ models },
+	);
+	return (await response.json()) as ModelSettingsResponse & { imported: number; skipped: number };
+}
+
+export async function saveProviderApiKey(
+	id: string,
+	provider: string,
+	apiKey: string,
+): Promise<ModelsResponse> {
+	const response = await post(
+		sessionPath(id, `/providers/${encodeURIComponent(provider)}/api-key`),
+		{ apiKey },
+	);
+	return (await response.json()) as ModelsResponse;
+}

@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>思考入口 · 三版高保真</title>
+<style>
+	:root {
+		--fg: #1d1d1f;
+		--muted: #6e6e73;
+		--faint: #a1a1a6;
+		--line: rgba(0, 0, 0, 0.08);
+		--blue: #0071e3;
+		--bg: #ffffff;
+		--rail: #f7f7f7;
+		--soft: rgba(0, 0, 0, 0.04);
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		background: var(--rail);
+		color: var(--fg);
+		font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+		-webkit-font-smoothing: antialiased;
+	}
+	.page { max-width: 1180px; margin: 0 auto; padding: 40px 36px 72px; }
+	h1 { font-size: 22px; letter-spacing: -0.02em; margin: 0 0 6px; }
+	.sub { color: var(--muted); font-size: 13px; line-height: 20px; margin: 0 0 28px; }
+	.variant {
+		background: var(--bg);
+		border: 1px solid var(--line);
+		border-radius: 16px;
+		padding: 26px 28px 30px;
+		margin-bottom: 22px;
+	}
+	.variant h2 { font-size: 15px; letter-spacing: -0.01em; margin: 0 0 3px; }
+	.variant .note { color: var(--muted); font-size: 12px; line-height: 18px; margin: 0 0 20px; }
+	.stage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px; }
+	.state { border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
+	.state .tag {
+		font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase;
+		color: var(--faint); margin-bottom: 14px;
+	}
+	.user {
+		background: var(--bg); border: 1px solid var(--line); border-radius: 11px;
+		padding: 7px 11px; margin-bottom: 12px;
+		font-size: 14px; line-height: 22px;
+	}
+	.prose { font-size: 14px; line-height: 22px; letter-spacing: -0.003em; margin: 12px 0 0; }
+	.prose code {
+		font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px;
+		background: rgba(0, 0, 0, 0.05); border-radius: 4px; padding: 1px 4px;
+	}
+	.think-body {
+		margin: 8px 0 0 3px; padding-left: 13px;
+		border-left: 1px solid var(--line);
+		font-size: 13px; line-height: 21px; color: var(--muted);
+	}
+	.elapsed { margin-top: 12px; font-size: 11px; line-height: 16px; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+	/* V1 · 呼吸点 */
+	.v1 {
+		display: inline-flex; align-items: center; gap: 8px; height: 24px; padding: 0;
+		border: 0; background: none; cursor: pointer; font: inherit;
+	}
+	.v1-dot {
+		width: 6px; height: 6px; border-radius: 50%; background: rgba(0, 0, 0, 0.18);
+		transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.2s ease;
+	}
+	.v1:hover .v1-dot { background: var(--blue); transform: scale(1.25); }
+	.v1-label { font-size: 12px; line-height: 18px; color: var(--muted); transition: color 0.2s ease; }
+	.v1:hover .v1-label { color: var(--fg); }
+	.v1-meta { font-size: 11px; line-height: 16px; color: var(--faint); }
+	.v1.live .v1-dot { background: var(--blue); animation: breathe 1.6s ease-in-out infinite; }
+	.v1.live .v1-label { color: var(--blue); }
+	.v1-dots { display: inline-flex; gap: 3px; margin-left: 2px; }
+	.v1-dots span {
+		width: 3px; height: 3px; border-radius: 50%; background: var(--blue); opacity: 0.35;
+		animation: fade 1.4s ease-in-out infinite;
+	}
+	.v1-dots span:nth-child(2) { animation-delay: 0.16s; }
+	.v1-dots span:nth-child(3) { animation-delay: 0.32s; }
+	@keyframes breathe { 0%, 100% { transform: scale(1); opacity: 0.45; } 50% { transform: scale(1.55); opacity: 1; } }
+	@keyframes fade { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+
+	/* V2 · 虚线刻度 */
+	.v2 {
+		display: inline-flex; align-items: center; gap: 9px; height: 24px; padding: 0;
+		border: 0; background: none; cursor: pointer; font: inherit;
+	}
+	.v2-rule {
+		width: 2px; height: 13px; border-radius: 1px;
+		background: repeating-linear-gradient(180deg, #b4b4b9 0 2px, transparent 2px 4.5px);
+		transition: background 0.2s ease;
+	}
+	.v2:hover .v2-rule { background: repeating-linear-gradient(180deg, var(--blue) 0 2px, transparent 2px 4.5px); }
+	.v2-label { font-size: 12px; line-height: 18px; color: var(--muted); transition: color 0.2s ease; }
+	.v2:hover .v2-label { color: var(--fg); }
+	.v2-count { font-size: 10.5px; line-height: 16px; color: var(--faint); font-variant-numeric: tabular-nums; }
+	.v2.live .v2-rule { background: var(--blue); animation: grow 1.5s ease-in-out infinite; }
+	.v2.live .v2-label { color: var(--blue); }
+	@keyframes grow {
+		0%, 100% { transform: scaleY(0.35); opacity: 0.4; }
+		50% { transform: scaleY(1); opacity: 1; }
+	}
+
+	/* V3 · 胶囊标签 */
+	.v3 {
+		display: inline-flex; align-items: center; gap: 6px; height: 22px;
+		padding: 0 7px 0 8px; border: 0; border-radius: 6px;
+		background: var(--soft); cursor: pointer; font: inherit;
+		transition: background 0.2s ease;
+	}
+	.v3:hover { background: rgba(0, 0, 0, 0.07); }
+	.v3-dot { width: 5px; height: 5px; border-radius: 50%; background: rgba(0, 0, 0, 0.28); }
+	.v3-text { font-size: 12px; line-height: 18px; color: var(--muted); transition: color 0.2s ease; }
+	.v3:hover .v3-text { color: var(--fg); }
+	.v3-chev { width: 10px; height: 10px; color: rgba(0, 0, 0, 0.28); transition: transform 0.2s ease; }
+	.v3.open .v3-chev { transform: rotate(90deg); }
+	.v3.live .v3-dot { background: var(--blue); animation: breathe 1.6s ease-in-out infinite; }
+	.v3.live .v3-text { color: var(--blue); }
+
+	.dark {
+		color: var(--fg);
+		--fg: #f5f5f7; --muted: #98989d; --faint: #6e6e73;
+		--line: rgba(255, 255, 255, 0.12); --blue: #64b5ff;
+		--bg: #0b0b0c; --rail: #000000; --soft: rgba(255, 255, 255, 0.07);
+		background: var(--rail);
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		border-radius: 16px; padding: 26px 28px 30px;
+	}
+	.dark h2 { font-size: 15px; margin: 0 0 3px; }
+	.dark .note { color: var(--muted); font-size: 12px; margin: 0 0 20px; }
+	.dark .state { border-top-color: rgba(255, 255, 255, 0.12); }
+	.dark .user { background: rgba(255, 255, 255, 0.05); }
+	.dark .think-body { border-left-color: rgba(255, 255, 255, 0.12); }
+	.dark .v1-dot { background: rgba(255, 255, 255, 0.3); }
+	.dark .v3-dot { background: rgba(255, 255, 255, 0.38); }
+	.dark .v2-rule { background: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0 2px, transparent 2px 4.5px); }
+	.dark .prose code { background: rgba(255, 255, 255, 0.08); }
+	.dark .stage { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+</style>
+</head>
+<body>
+<div class="page">
+	<h1>思考入口 · 三版</h1>
+	<p class="sub">要解决的问题：思考与执行记录都用 chevron，视觉上像同一种控件。三版都不使用箭头，靠状态点 / 刻度 / 标签表达可点与进行中。</p>
+
+	<section class="variant">
+		<h2>V1 · 呼吸点</h2>
+		<p class="note">一个点承担状态与点击：静止时是中性灰点，悬停变蓝放大；流式时呼吸。最安静，与工具行的状态点同源但只出现在思考上。</p>
+		<div class="stage">
+			<div class="state">
+				<div class="tag">完成 · 折叠</div>
+				<div class="user">这个 TS2307 怎么修？</div>
+				<button class="v1"><span class="v1-dot"></span><span class="v1-label">思考</span><span class="v1-meta">2 段</span></button>
+				<p class="prose">构建挂在 <code>TS2307</code>：过滤逻辑引用的 <code>./model-status</code> 还没建文件。</p>
+				<div class="elapsed">用时 2.8s</div>
+			</div>
+			<div class="state">
+				<div class="tag">完成 · 展开</div>
+				<button class="v1"><span class="v1-dot"></span><span class="v1-label">思考</span><span class="v1-meta">2 段</span></button>
+				<div class="think-body">顶栏把品牌、模型、目录塞在一条 56px 里，三个信息都低频；先量一下现有 token，再定字号。</div>
+				<p class="prose">构建挂在 <code>TS2307</code>：过滤逻辑引用的 <code>./model-status</code> 还没建文件。</p>
+			</div>
+			<div class="state">
+				<div class="tag">流式</div>
+				<button class="v1 live"><span class="v1-dot"></span><span class="v1-label">思考中</span><span class="v1-dots"><span></span><span></span><span></span></span></button>
+				<div class="elapsed">用时 1.2s</div>
+			</div>
+		</div>
+	</section>
+
+	<section class="variant">
+		<h2>V2 · 虚线刻度</h2>
+		<p class="note">用一段虚线刻度代替箭头：悬停刻度变蓝，流式时上下生长。与执行记录的竖线同一语言，但虚线只出现在思考上。</p>
+		<div class="stage">
+			<div class="state">
+				<div class="tag">完成 · 折叠</div>
+				<div class="user">这个 TS2307 怎么修？</div>
+				<button class="v2"><span class="v2-rule"></span><span class="v2-label">思考</span><span class="v2-count">2</span></button>
+				<p class="prose">构建挂在 <code>TS2307</code>：过滤逻辑引用的 <code>./model-status</code> 还没建文件。</p>
+				<div class="elapsed">用时 2.8s</div>
+			</div>
+			<div class="state">
+				<div class="tag">完成 · 展开</div>
+				<button class="v2"><span class="v2-rule"></span><span class="v2-label">思考</span><span class="v2-count">2</span></button>
+				<div class="think-body">顶栏把品牌、模型、目录塞在一条 56px 里，三个信息都低频；先量一下现有 token，再定字号。</div>
+				<p class="prose">构建挂在 <code>TS2307</code>：过滤逻辑引用的 <code>./model-status</code> 还没建文件。</p>
+			</div>
+			<div class="state">
+				<div class="tag">流式</div>
+				<button class="v2 live"><span class="v2-rule"></span><span class="v2-label">思考中</span></button>
+				<div class="elapsed">用时 1.2s</div>
+			</div>
+		</div>
+	</section>
+
+	<section class="variant">
+		<h2>V3 · 胶囊标签</h2>
+		<p class="note">一个 22px 高的浅胶囊，点击目标最明确；尾部箭头降到 28% 透明度、只作暗示，展开后旋转。代价是比前两版更“控件”。</p>
+		<div class="stage">
+			<div class="state">
+				<div class="tag">完成 · 折叠</div>
+				<div class="user">这个 TS2307 怎么修？</div>
+				<button class="v3"><span class="v3-dot"></span><span class="v3-text">思考</span><svg class="v3-chev" viewBox="0 0 12 12"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+				<p class="prose">构建挂在 <code>TS2307</code>：过滤逻辑引用的 <code>./model-status</code> 还没建文件。</p>
+				<div class="elapsed">用时 2.8s</div>
+			</div>
+			<div class="state">
+				<div class="tag">完成 · 展开</div>
+				<button class="v3 open"><span class="v3-dot"></span><span class="v3-text">思考</span><svg class="v3-chev" viewBox="0 0 12 12"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+				<div class="think-body">顶栏把品牌、模型、目录塞在一条 56px 里，三个信息都低频；先量一下现有 token，再定字号。</div>
+				<p class="prose">构建挂在 <code>TS2307</code>：过滤逻辑引用的 <code>./model-status</code> 还没建文件。</p>
+			</div>
+			<div class="state">
+				<div class="tag">流式</div>
+				<button class="v3 live"><span class="v3-dot"></span><span class="v3-text">思考中</span><svg class="v3-chev" viewBox="0 0 12 12"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+				<div class="elapsed">用时 1.2s</div>
+			</div>
+		</div>
+	</section>
+
+	<section class="dark">
+		<h2>暗色对照</h2>
+		<p class="note">三版在 #0b0b0c 上的完成态；蓝点换成 #64b5ff，虚线刻度降到 30% 白。</p>
+		<div class="stage">
+			<div class="state">
+				<div class="tag">V1</div>
+				<button class="v1"><span class="v1-dot"></span><span class="v1-label">思考</span><span class="v1-meta">2 段</span></button>
+				<p class="prose">构建挂在 <code>TS2307</code>：过滤逻辑引用的 <code>./model-status</code> 还没建文件。</p>
+			</div>
+			<div class="state">
+				<div class="tag">V2</div>
+				<button class="v2"><span class="v2-rule"></span><span class="v2-label">思考</span><span class="v2-count">2</span></button>
+				<p class="prose">构建挂在 <code>TS2307</code>：过滤逻辑引用的 <code>./model-status</code> 还没建文件。</p>
+			</div>
+			<div class="state">
+				<div class="tag">V3</div>
+				<button class="v3"><span class="v3-dot"></span><span class="v3-text">思考</span><svg class="v3-chev" viewBox="0 0 12 12"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+				<p class="prose">构建挂在 <code>TS2307</code>：过滤逻辑引用的 <code>./model-status</code> 还没建文件。</p>
+			</div>
+		</div>
+	</section>
+</div>
+<script>
+	// `?only=1|2|3|dark` keeps one variant, for per-version screenshots.
+	const only = new URLSearchParams(location.search).get("only");
+	if (only) {
+		const keep = (section) =>
+			only === "dark"
+				? section.classList.contains("dark")
+				: (section.querySelector("h2")?.textContent ?? "").startsWith(`V${only}`);
+		document.querySelectorAll(".variant, .dark").forEach((section) => {
+			if (!keep(section)) section.remove();
+		});
+		document.querySelector("h1")?.remove();
+		document.querySelector(".sub")?.remove();
+	}
+</script>
+</body>
+</html>

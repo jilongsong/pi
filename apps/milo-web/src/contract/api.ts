@@ -1,0 +1,319 @@
+// REST shapes shared by the server and the page. Every session-scoped route
+// carries its session id, so the page can keep several sessions alive without a
+// server-side "current" switch.
+import { z } from "zod";
+import { contextUsageSchema, uiApprovalSchema, uiCompactionSchema, uiMessageSchema, uiRetrySchema, uiToolSchema } from "./events.ts";
+
+export const usageSchema = z.object({
+	input: z.number(),
+	output: z.number(),
+	cacheRead: z.number(),
+	cacheWrite: z.number(),
+	cost: z.number().optional(),
+});
+export type Usage = z.infer<typeof usageSchema>;
+
+/** Thinking levels the kernel accepts; the session narrows these to the current model. */
+export const thinkingLevelSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+export type ThinkingLevelName = z.infer<typeof thinkingLevelSchema>;
+
+export const sessionSnapshotSchema = z.object({
+	id: z.string(),
+	/** User-set name, absent for an unnamed session. */
+	name: z.string().optional(),
+	cwd: z.string(),
+	model: z.string(),
+	/** Provider of `model`; absent while no model is selected. */
+	modelProvider: z.string().optional(),
+	thinkingLevel: thinkingLevelSchema,
+	/** Levels the current model supports, in the order the kernel offers them. */
+	availableThinkingLevels: z.array(thinkingLevelSchema),
+	isStreaming: z.boolean(),
+	messages: z.array(uiMessageSchema),
+	/** Monotonic per-session event sequence. A snapshot is authoritative up to this number. */
+	seq: z.number(),
+	/** Tool calls that are running or finished in this session, keyed by tool call id. */
+	tools: z.array(uiToolSchema),
+	queue: z.object({
+		steering: z.array(z.string()),
+		followUp: z.array(z.string()),
+	}),
+	retry: uiRetrySchema.nullable(),
+	compaction: uiCompactionSchema.nullable(),
+	approvals: z.array(uiApprovalSchema),
+	usage: usageSchema.optional(),
+	contextUsage: contextUsageSchema.nullable(),
+	run: z.object({
+		startedAt: z.number().optional(),
+		currentMessageId: z.string().optional(),
+	}),
+	/** Set when this session was forked from another one. */
+	parentSessionPath: z.string().optional(),
+	/** False for a new session that has no file yet. */
+	persisted: z.boolean(),
+	/** Whether project-level settings/extensions were loaded for this session. */
+	projectTrusted: z.boolean(),
+	/** True when the project has no trust decision yet and is running untrusted. */
+	trustRequired: z.boolean(),
+});
+export type SessionSnapshot = z.infer<typeof sessionSnapshotSchema>;
+
+/** One row of the sidebar: what the kernel's SessionManager knows plus this host's run state. */
+export const sessionSummarySchema = z.object({
+	id: z.string(),
+	/** Session name, else the first user message, else a placeholder. */
+	title: z.string(),
+	cwd: z.string(),
+	messageCount: z.number(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+	parentSessionPath: z.string().optional(),
+	/** True while this session has an active run. */
+	running: z.boolean(),
+	persisted: z.boolean(),
+});
+export type SessionSummary = z.infer<typeof sessionSummarySchema>;
+
+export const sessionsResponseSchema = z.object({
+	/** Most recently updated first. */
+	sessions: z.array(sessionSummarySchema),
+	/** The session the page last opened; always present in `sessions` when set. */
+	currentId: z.string().nullable(),
+});
+export type SessionsResponse = z.infer<typeof sessionsResponseSchema>;
+
+/** Regenerate rewinds first; the host starts the new run only after the page has the snapshot. */
+export const regenerateResponseSchema = z.object({
+	snapshot: sessionSnapshotSchema,
+	prompt: z.string(),
+});
+export type RegenerateResponse = z.infer<typeof regenerateResponseSchema>;
+
+export const promptRequestSchema = z.object({
+	text: z.string().min(1),
+	/** Required when streaming: "steer" interrupts, "followUp" waits. */
+	streamingBehavior: z.enum(["steer", "followUp"]).optional(),
+});
+export type PromptRequest = z.infer<typeof promptRequestSchema>;
+
+export const renameRequestSchema = z.object({
+	name: z.string().trim().min(1).max(120),
+});
+export type RenameRequest = z.infer<typeof renameRequestSchema>;
+
+export const forkRequestSchema = z.object({
+	entryId: z.string().min(1),
+	position: z.enum(["before", "at"]).optional(),
+});
+export type ForkRequest = z.infer<typeof forkRequestSchema>;
+
+export const editMessageRequestSchema = z.object({
+	content: z.string().min(1),
+	/**
+	 * Rewind to the message's parent; the page sends the edited text as a normal
+	 * prompt after applying the returned snapshot. False rewrites model context.
+	 */
+	resend: z.boolean().optional(),
+});
+export type EditMessageRequest = z.infer<typeof editMessageRequestSchema>;
+
+export const navigateRequestSchema = z.object({
+	entryId: z.string().min(1),
+	summarize: z.boolean().optional(),
+});
+export type NavigateRequest = z.infer<typeof navigateRequestSchema>;
+
+export const compactRequestSchema = z.object({
+	instructions: z.string().optional(),
+});
+export type CompactRequest = z.infer<typeof compactRequestSchema>;
+
+export const approvalDecisionSchema = z.object({
+	decision: z.enum(["once", "session", "always", "deny"]),
+});
+export type ApprovalDecision = z.infer<typeof approvalDecisionSchema>["decision"];
+
+export const setToolsRequestSchema = z.object({
+	names: z.array(z.string()),
+});
+export type SetToolsRequest = z.infer<typeof setToolsRequestSchema>;
+
+export const trustRequestSchema = z.object({
+	trusted: z.boolean(),
+});
+export type TrustRequest = z.infer<typeof trustRequestSchema>;
+
+/** One model the kernel can run, as the page needs it: identity, limits, and whether auth is configured. */
+export const modelSummarySchema = z.object({
+	provider: z.string(),
+	id: z.string(),
+	name: z.string(),
+	reasoning: z.boolean(),
+	contextWindow: z.number(),
+	maxTokens: z.number(),
+	/** True when the provider has a usable API key or OAuth credential. */
+	available: z.boolean(),
+});
+export type ModelSummary = z.infer<typeof modelSummarySchema>;
+
+/** Auth state of one provider, independent of how many models it contributes. */
+export const providerStatusSchema = z.object({
+	id: z.string(),
+	configured: z.boolean(),
+	/** Where the credential comes from, when the kernel reports it. */
+	source: z.string().optional(),
+	/** Credential label, e.g. the environment variable name. */
+	label: z.string().optional(),
+	modelCount: z.number(),
+});
+export type ProviderStatus = z.infer<typeof providerStatusSchema>;
+
+export const modelsResponseSchema = z.object({
+	/** The model the session runs now; null before the first selection. */
+	current: modelSummarySchema.nullable(),
+	models: z.array(modelSummarySchema),
+	providers: z.array(providerStatusSchema),
+});
+export type ModelsResponse = z.infer<typeof modelsResponseSchema>;
+
+export const setModelRequestSchema = z.object({
+	provider: z.string().min(1),
+	id: z.string().min(1),
+	/** Write the choice to settings.json so the next start uses it. Default: true. */
+	persist: z.boolean().optional(),
+});
+export type SetModelRequest = z.infer<typeof setModelRequestSchema>;
+
+export const setThinkingRequestSchema = z.object({
+	level: thinkingLevelSchema,
+	/** Write the level to settings.json as the default. Default: true. */
+	persist: z.boolean().optional(),
+});
+export type SetThinkingRequest = z.infer<typeof setThinkingRequestSchema>;
+
+export const providerApiKeyRequestSchema = z.object({
+	apiKey: z.string().trim().min(1),
+});
+export type ProviderApiKeyRequest = z.infer<typeof providerApiKeyRequestSchema>;
+
+/** One effective model plus where its limits come from. */
+export const modelSettingsModelSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	contextWindow: z.number(),
+	maxTokens: z.number(),
+	reasoning: z.boolean(),
+	source: z.enum(["builtin", "custom", "override"]),
+	overridden: z.boolean(),
+});
+export type ModelSettingsModel = z.infer<typeof modelSettingsModelSchema>;
+
+export const modelSettingsProviderSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	baseUrl: z.string().optional(),
+	api: z.string().optional(),
+	configured: z.boolean(),
+	source: z.string().optional(),
+	label: z.string().optional(),
+	/** True when this provider has an entry in models.json. */
+	custom: z.boolean(),
+	models: z.array(modelSettingsModelSchema),
+});
+export type ModelSettingsProvider = z.infer<typeof modelSettingsProviderSchema>;
+
+export const modelSettingsResponseSchema = z.object({
+	providers: z.array(modelSettingsProviderSchema),
+});
+export type ModelSettingsResponse = z.infer<typeof modelSettingsResponseSchema>;
+
+export const modelProviderPatchSchema = z.object({
+	name: z.string().optional(),
+	baseUrl: z.string().optional(),
+	api: z.string().optional(),
+});
+export type ModelProviderPatch = z.infer<typeof modelProviderPatchSchema>;
+
+export const modelEditSchema = z.object({
+	name: z.string().optional(),
+	contextWindow: z.number().int().positive().optional(),
+	maxTokens: z.number().int().positive().optional(),
+	reasoning: z.boolean().optional(),
+});
+export type ModelEdit = z.infer<typeof modelEditSchema>;
+
+export const importModelsRequestSchema = z.object({
+	models: z
+		.array(
+			z.object({
+				id: z.string().min(1),
+				name: z.string().optional(),
+				contextWindow: z.number().int().positive().optional(),
+				maxTokens: z.number().int().positive().optional(),
+				reasoning: z.boolean().optional(),
+			}),
+		)
+		.min(1),
+});
+export type ImportModelsRequest = z.infer<typeof importModelsRequestSchema>;
+
+export const remoteModelSchema = z.object({
+	id: z.string(),
+	name: z.string().optional(),
+	contextWindow: z.number().optional(),
+	maxTokens: z.number().optional(),
+});
+export type RemoteModel = z.infer<typeof remoteModelSchema>;
+
+export const remoteModelsResponseSchema = z.object({
+	models: z.array(remoteModelSchema),
+});
+export type RemoteModelsResponse = z.infer<typeof remoteModelsResponseSchema>;
+
+export const toolInfoSchema = z.object({
+	name: z.string(),
+	description: z.string().optional(),
+	active: z.boolean(),
+});
+export type ToolInfo = z.infer<typeof toolInfoSchema>;
+
+export const toolsResponseSchema = z.object({
+	tools: z.array(toolInfoSchema),
+});
+export type ToolsResponse = z.infer<typeof toolsResponseSchema>;
+
+export const treeNodeSchema = z.object({
+	id: z.string(),
+	parentId: z.string().nullable(),
+	entryType: z.string(),
+	role: z.string().optional(),
+	/** Short text used by the tree list. */
+	text: z.string(),
+	createdAt: z.number(),
+	label: z.string().optional(),
+	childCount: z.number(),
+	/** True for the entry the active branch currently ends at. */
+	active: z.boolean(),
+	/** True when this entry sits on the active branch. */
+	onActiveBranch: z.boolean(),
+});
+export type TreeNode = z.infer<typeof treeNodeSchema>;
+
+export const treeResponseSchema = z.object({
+	nodes: z.array(treeNodeSchema),
+	leafId: z.string().nullable(),
+});
+export type TreeResponse = z.infer<typeof treeResponseSchema>;
+
+export const apiErrorSchema = z.object({
+	error: z.string(),
+});
+export type ApiError = z.infer<typeof apiErrorSchema>;
+
+/** Events on the global stream: the sidebar list and run indicators, not session content. */
+export const hostEventSchema = z.discriminatedUnion("kind", [
+	z.object({ kind: z.literal("sessions_changed") }),
+	z.object({ kind: z.literal("session_status"), id: z.string(), running: z.boolean() }),
+	z.object({ kind: z.literal("session_deleted"), id: z.string() }),
+]);
+export type HostEvent = z.infer<typeof hostEventSchema>;

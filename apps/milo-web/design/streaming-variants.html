@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>流式输出 · 三版收尾</title>
+<style>
+	:root {
+		--fg: #1d1d1f;
+		--muted: #6e6e73;
+		--faint: #a1a1a6;
+		--line: rgba(0, 0, 0, 0.08);
+		--blue: #0071e3;
+		--bg: #ededf0;
+		--surface: #ffffff;
+		--stage: #fbfbfd;
+	}
+	* { box-sizing: border-box; }
+	html, body { margin: 0; }
+	body {
+		min-height: 100vh;
+		background:
+			radial-gradient(900px 500px at 4% -10%, rgba(0, 113, 227, 0.09), transparent 66%),
+			var(--bg);
+		color: var(--fg);
+		font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+		-webkit-font-smoothing: antialiased;
+		text-rendering: optimizeLegibility;
+	}
+	.page { max-width: 1340px; margin: 0 auto; padding: 38px 34px 64px; }
+	header { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; margin-bottom: 26px; }
+	.title-block { min-width: 0; }
+	h1 { font-size: 24px; line-height: 30px; letter-spacing: -0.03em; margin: 0 0 5px; }
+	.sub { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 19px; max-width: 660px; }
+	.controls { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+	.btn {
+		height: 30px; padding: 0 13px; border: 0; border-radius: 9px;
+		background: var(--surface); color: var(--fg); font: inherit; font-size: 12px;
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); cursor: pointer;
+		transition: transform 0.15s ease, background 0.15s ease;
+	}
+	.btn:hover { transform: translateY(-1px); background: #fff; }
+	.btn:active { transform: none; }
+	.btn.primary { background: var(--blue); color: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 8px 18px -12px rgba(0, 113, 227, 0.9); }
+	.btn.primary:hover { background: #0a7dee; }
+	.seg { display: flex; align-items: center; height: 30px; padding: 3px; border-radius: 9px; background: rgba(0, 0, 0, 0.05); }
+	.seg button {
+		height: 24px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent;
+		color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; transition: all 0.18s ease;
+	}
+	.seg button.on { background: #fff; color: var(--fg); font-weight: 500; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07); }
+	.switch { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); cursor: pointer; user-select: none; }
+	.switch input { accent-color: var(--blue); }
+
+	.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+	.card {
+		background: var(--surface); border-radius: 18px; padding: 17px 18px 16px;
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 18px 44px -34px rgba(0, 0, 0, 0.35);
+		min-width: 0;
+	}
+	.head { display: flex; align-items: flex-start; gap: 9px; }
+	.tag {
+		flex: none; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center;
+		background: rgba(0, 113, 227, 0.09); color: var(--blue); font-size: 11px; font-weight: 600;
+	}
+	.head-text { min-width: 0; }
+	.head h2 { margin: 0; font-size: 14px; line-height: 19px; letter-spacing: -0.01em; }
+	.head .note { margin: 3px 0 0; color: var(--muted); font-size: 11.5px; line-height: 17px; }
+	.pill {
+		margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px;
+		height: 21px; padding: 0 8px; border-radius: 999px; background: rgba(0, 0, 0, 0.04);
+		color: var(--muted); font-size: 10.5px; transition: color 0.2s ease, background 0.2s ease;
+	}
+	.pill i { width: 5px; height: 5px; border-radius: 50%; background: var(--blue); animation: pill 1.5s ease-in-out infinite; }
+	.pill.done { color: #1b6b2f; background: rgba(27, 107, 47, 0.07); }
+	.pill.done i { background: #2da576; animation: none; }
+	@keyframes pill { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+	.stage {
+		position: relative; margin-top: 14px; min-height: 404px; padding: 14px 14px 16px;
+		border-radius: 14px; background: var(--stage);
+	}
+	.user {
+		margin-left: auto; width: fit-content; max-width: 92%;
+		border: 1px solid var(--line); border-radius: 12px; background: #fff;
+		padding: 7px 11px; font-size: 13px; line-height: 20px; color: var(--fg);
+	}
+	.answer {
+		margin-top: 14px; font-size: 14px; line-height: 22px; letter-spacing: -0.003em;
+		white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg);
+	}
+
+	/* A · breathing caret */
+	.a-caret {
+		display: inline-block; width: 2px; height: 16px; margin-left: 2px; border-radius: 2px;
+		background: var(--blue); vertical-align: -3px;
+		box-shadow: 0 0 9px rgba(0, 113, 227, 0.45);
+		animation: breathe 1.5s ease-in-out infinite;
+	}
+	.a-caret.done { opacity: 0; animation: none; transition: opacity 0.45s ease; }
+	@keyframes breathe {
+		0%, 100% { opacity: 1; transform: scaleY(1); }
+		50% { opacity: 0.3; transform: scaleY(0.9); }
+	}
+
+	/* B · per-unit bloom */
+	.b-unit {
+		display: inline-block; white-space: pre;
+		animation: bloom 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+		will-change: opacity, filter, transform;
+	}
+	@keyframes bloom {
+		from { opacity: 0; filter: blur(2.6px); transform: translateY(2px); }
+		to { opacity: 1; filter: blur(0); transform: none; }
+	}
+
+	/* C · soft sweep + end dot */
+	.c-wrap { position: relative; }
+	.c-dot {
+		display: inline-block; width: 4px; height: 4px; margin-left: 3px; border-radius: 50%;
+		background: var(--blue); vertical-align: 3px;
+		animation: dot 1.6s ease-in-out infinite;
+	}
+	.c-dot.done { opacity: 0; animation: none; transition: opacity 0.4s ease; }
+	@keyframes dot { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1); } }
+	.c-sheen {
+		position: absolute; inset: -8px -10px; border-radius: 14px; overflow: hidden;
+		pointer-events: none; opacity: 0; transition: opacity 0.35s ease;
+	}
+	.card.streaming .c-sheen { opacity: 1; }
+	.c-sheen::before {
+		content: ""; position: absolute; top: -20%; bottom: -20%; width: 46%; left: -55%;
+		background: linear-gradient(100deg, transparent 0%, rgba(0, 113, 227, 0.06) 36%, rgba(255, 255, 255, 0.4) 50%, rgba(0, 113, 227, 0.06) 64%, transparent 100%);
+		animation: sweep 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+	}
+	@keyframes sweep { 0% { transform: translateX(0); } 100% { transform: translateX(340%); } }
+
+	.foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 10.5px; color: var(--faint); }
+	.foot .meta { margin-left: auto; }
+	.footer-note { margin: 22px 2px 0; color: var(--muted); font-size: 11.5px; line-height: 18px; }
+	.footer-note b { color: var(--fg); font-weight: 500; }
+
+	@media (max-width: 1080px) {
+		.grid { grid-template-columns: 1fr; }
+		.stage { min-height: 300px; }
+		.controls { margin-left: 0; }
+	}
+</style>
+</head>
+<body>
+<div class="page">
+	<header>
+		<div class="title-block">
+			<h1>流式输出 · 三版收尾</h1>
+			<p class="sub">同一段文本、同样的大块到达节奏（18–52 字 / 约 170ms 一批）。三版共用平滑缓冲，区别只在最后那一层视觉。</p>
+		</div>
+		<div class="controls">
+			<button class="btn primary" id="replay" type="button">重播全部</button>
+			<div class="seg" id="speed" role="group" aria-label="速度">
+				<button type="button" data-speed="0.7">慢</button>
+				<button type="button" data-speed="1" class="on">标准</button>
+				<button type="button" data-speed="1.5">快</button>
+			</div>
+			<label class="switch"><input type="checkbox" id="loop" checked> 循环</label>
+		</div>
+	</header>
+
+	<div class="grid">
+		<article class="card streaming" data-type="a">
+			<div class="head">
+				<span class="tag">A</span>
+				<div class="head-text">
+					<h2>呼吸光标</h2>
+					<p class="note">稳定吐字，光标轻轻呼吸；最安静，和 Markdown 最兼容。</p>
+				</div>
+				<span class="pill"><i></i><span class="pill-label">生成中</span></span>
+			</div>
+			<div class="stage">
+				<div class="user">为什么流式看起来像一下子蹦出来？</div>
+				<div class="answer"><span class="a-text"></span><span class="a-caret" aria-hidden="true"></span></div>
+			</div>
+			<div class="foot"><span>平滑吐字 + 光标</span><span class="meta">推荐：长文 / Markdown</span></div>
+		</article>
+
+		<article class="card streaming" data-type="b">
+			<div class="head">
+				<span class="tag">B</span>
+				<div class="head-text">
+					<h2>逐字浮现</h2>
+					<p class="note">每个新词/字做一次模糊淡入，像文字自己浮上来；动效最明显。</p>
+				</div>
+				<span class="pill"><i></i><span class="pill-label">生成中</span></span>
+			</div>
+			<div class="stage">
+				<div class="user">为什么流式看起来像一下子蹦出来？</div>
+				<div class="answer b-flow"></div>
+			</div>
+			<div class="foot"><span>逐词 260ms 淡入</span><span class="meta">动效更强</span></div>
+		</article>
+
+		<article class="card streaming" data-type="c">
+			<div class="head">
+				<span class="tag">C</span>
+				<div class="head-text">
+					<h2>柔光扫过</h2>
+					<p class="note">文本平滑推进，一道很淡的光偶尔扫过；几乎不增加视觉噪音。</p>
+				</div>
+				<span class="pill"><i></i><span class="pill-label">生成中</span></span>
+			</div>
+			<div class="stage">
+				<div class="user">为什么流式看起来像一下子蹦出来？</div>
+				<div class="c-wrap">
+					<div class="answer"><span class="c-text"></span><span class="c-dot" aria-hidden="true"></span></div>
+					<div class="c-sheen" aria-hidden="true"></div>
+				</div>
+			</div>
+			<div class="foot"><span>平滑 + 低透明度扫光</span><span class="meta">最轻的氛围</span></div>
+		</article>
+	</div>
+
+	<p class="footer-note">三版都会先把 delta 放进缓冲，再按稳定速度吐出来；大块到达时只会短暂加速，不会整段跳出。选好后回对话里告诉我 <b>A / B / C</b> 即可，再把它接到真实消息流上。</p>
+</div>
+
+<script>
+const SCRIPT = `你看到的“蹦字”，不是模型算得慢，而是文本到达的方式本来就是一跳一跳的：网络侧一次送来二三十个字，隔一百多毫秒再来一批。界面如果收到多少就画多少，每一次到达都会变成一次可见的跳变。尤其在中文里，字与字之间没有空格，跳变会显得更明显。
+
+要修的不是模型，而是“到达”和“呈现”之间的那一段：把收到的文本先放进缓冲，再按稳定的速度吐出来；积压多时稍微加速，但留一个上限，让延迟不超过半秒。这样无论一次来五个字还是八十字，看起来都是连续的。
+
+最后再补一层收尾，让眼睛有一个跟随的落点。下面三版共用同一套平滑逻辑，区别只在光标、逐字和扫光这三种收尾方式。`;
+
+const UNIT_RE = /([A-Za-z0-9]+(?:['’][A-Za-z0-9]+)?|[^\S\n]+|\n+|[^\s])/gu;
+
+const state = {
+	speed: 1,
+	loop: true,
+	received: "",
+	chunks: [],
+	chunkIndex: 0,
+	finished: false,
+	timer: 0,
+	loopTimer: 0,
+	loopScheduled: false,
+};
+
+function makeChunks(text) {
+	const out = [];
+	let i = 0;
+	while (i < text.length) {
+		const length = 18 + Math.floor(Math.random() * 35);
+		out.push(text.slice(i, i + length));
+		i += length;
+	}
+	return out;
+}
+
+class Reveal {
+	constructor(card) {
+		this.card = card;
+		this.type = card.dataset.type;
+		this.pill = card.querySelector(".pill-label");
+		this.answer = card.querySelector(".answer");
+		this.revealed = 0;
+		this.rendered = 0;
+		this.done = false;
+		this.last = performance.now();
+
+		if (this.type === "a") {
+			this.text = card.querySelector(".a-text");
+			this.caret = card.querySelector(".a-caret");
+		} else if (this.type === "b") {
+			this.flow = card.querySelector(".b-flow");
+		} else {
+			this.text = card.querySelector(".c-text");
+			this.dot = card.querySelector(".c-dot");
+		}
+	}
+
+	reset() {
+		this.revealed = 0;
+		this.rendered = 0;
+		this.done = false;
+		this.last = performance.now();
+		if (this.type === "b") {
+			this.flow.replaceChildren();
+		} else {
+			this.text.textContent = "";
+		}
+		if (this.caret) this.caret.classList.remove("done");
+		if (this.dot) this.dot.classList.remove("done");
+		this.card.classList.add("streaming");
+		this.pill.textContent = "生成中";
+		this.card.querySelector(".pill").classList.remove("done");
+	}
+
+	tick(now, target, deliveryDone) {
+		const dt = Math.min(0.064, (now - this.last) / 1000);
+		this.last = now;
+
+		if (this.revealed < target.length) {
+			const backlog = target.length - this.revealed;
+			const cps = Math.min(280, Math.max(95, backlog * 3.2)) * state.speed;
+			this.revealed = Math.min(target.length, this.revealed + cps * dt);
+		}
+
+		if (this.type === "b") {
+			this.renderUnits(target);
+		} else {
+			const upto = Math.floor(this.revealed);
+			if (this.text.textContent.length !== upto) this.text.textContent = target.slice(0, upto);
+		}
+
+		const done = deliveryDone && this.revealed >= target.length - 0.01;
+		if (done !== this.done) this.setDone(done);
+	}
+
+	renderUnits(target) {
+		const upto = Math.floor(this.revealed);
+		if (upto <= this.rendered) return;
+		const slice = target.slice(this.rendered, upto);
+		this.rendered = upto;
+
+		const fragment = document.createDocumentFragment();
+		let index = 0;
+		for (const token of slice.match(UNIT_RE) ?? []) {
+			if (token.includes("\n")) {
+				fragment.appendChild(document.createTextNode(token));
+				continue;
+			}
+			if (/^[^\S\n]+$/.test(token)) {
+				fragment.appendChild(document.createTextNode(token));
+				continue;
+			}
+			const span = document.createElement("span");
+			span.className = "b-unit";
+			span.textContent = token;
+			span.style.animationDelay = `${Math.min(index * 14, 70)}ms`;
+			fragment.appendChild(span);
+			index += 1;
+		}
+		this.flow.appendChild(fragment);
+	}
+
+	setDone(done) {
+		this.done = done;
+		this.card.classList.toggle("streaming", !done);
+		this.pill.textContent = done ? "完成" : "生成中";
+		this.card.querySelector(".pill").classList.toggle("done", done);
+		if (this.caret) this.caret.classList.toggle("done", done);
+		if (this.dot) this.dot.classList.toggle("done", done);
+	}
+}
+
+const variants = [...document.querySelectorAll(".card")].map((card) => new Reveal(card));
+
+function start() {
+	clearTimeout(state.timer);
+	clearTimeout(state.loopTimer);
+	state.received = "";
+	state.chunks = makeChunks(SCRIPT);
+	state.chunkIndex = 0;
+	state.finished = false;
+	state.loopScheduled = false;
+	for (const variant of variants) variant.reset();
+	enqueue();
+}
+
+function enqueue() {
+	if (state.chunkIndex >= state.chunks.length) {
+		state.finished = true;
+		return;
+	}
+	state.timer = setTimeout(() => {
+		state.received += state.chunks[state.chunkIndex];
+		state.chunkIndex += 1;
+		enqueue();
+	}, (150 + Math.random() * 80) / state.speed);
+}
+
+function maybeLoop() {
+	if (!state.loop || state.loopScheduled) return;
+	state.loopScheduled = true;
+	state.loopTimer = setTimeout(() => {
+		state.loopScheduled = false;
+		start();
+	}, 1900);
+}
+
+function frame(now) {
+	for (const variant of variants) variant.tick(now, state.received, state.finished);
+	if (state.finished && variants.every((variant) => variant.done)) maybeLoop();
+	requestAnimationFrame(frame);
+}
+
+document.getElementById("replay").addEventListener("click", start);
+
+document.querySelectorAll("#speed button").forEach((button) => {
+	button.addEventListener("click", () => {
+		state.speed = Number(button.dataset.speed);
+		document.querySelectorAll("#speed button").forEach((item) => item.classList.toggle("on", item === button));
+	});
+});
+
+document.getElementById("loop").addEventListener("change", (event) => {
+	state.loop = event.target.checked;
+	if (!state.loop) {
+		clearTimeout(state.loopTimer);
+		state.loopScheduled = false;
+	} else if (state.finished && variants.every((variant) => variant.done)) {
+		maybeLoop();
+	}
+});
+
+start();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

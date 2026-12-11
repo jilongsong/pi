@@ -1,0 +1,315 @@
+// The page's state. Messages live outside React's own state so a streaming
+// delta replaces one message, not the whole tree. A snapshot is authoritative:
+// `load()` can rebuild every field, including tool rows and queued messages.
+import { create } from "zustand";
+import type {
+	ModelsResponse,
+	ModelSummary,
+	ProviderStatus,
+	SessionSnapshot,
+	SessionSummary,
+	Usage,
+} from "../contract/api.ts";
+import type {
+	ContextUsage,
+	UiApproval,
+	UiBlock,
+	UiCompaction,
+	UiEvent,
+	UiMessage,
+	UiRetry,
+	UiTool,
+} from "../contract/events.ts";
+
+const MAX_TOOL_OUTPUT = 12_000;
+const MAX_TOOL_ROWS = 500;
+
+type RunState = { startedAt?: number; currentMessageId?: string };
+
+type State = {
+	messages: UiMessage[];
+	tools: Record<string, UiTool>;
+	queue: { steering: string[]; followUp: string[] };
+	retry: UiRetry | null;
+	compaction: UiCompaction | null;
+	approvals: UiApproval[];
+	usage: Usage | undefined;
+	contextUsage: ContextUsage | null;
+	run: RunState;
+	isStreaming: boolean;
+	model: string;
+	modelProvider: string | undefined;
+	/** Everything the kernel can run; empty until the first /models fetch lands. */
+	models: ModelSummary[];
+	/** One row per provider that contributes models, with its credential state. */
+	providers: ProviderStatus[];
+	/** Sidebar rows: hosted and saved sessions, newest first. */
+	sessions: SessionSummary[];
+	sessionId: string;
+	sessionName: string | undefined;
+	thinkingLevel: string;
+	availableThinkingLevels: string[];
+	cwd: string;
+	seq: number;
+	persisted: boolean;
+	projectTrusted: boolean;
+	trustRequired: boolean;
+	/** Connection state of the session stream; the UI keeps the last snapshot on error. */
+	connection: "connecting" | "open" | "closed";
+	error: string | null;
+	/** Composer text. Lives here so the empty state can prefill it. */
+	draft: string;
+	/** While streaming, whether the next send steers the run or waits for it. */
+	steerMode: boolean;
+	setDraft(text: string): void;
+	setSteerMode(value: boolean): void;
+	load(snapshot: SessionSnapshot): void;
+	/** Apply a snapshot only when it still belongs to the page's session. */
+	loadCurrent(snapshot: SessionSnapshot): void;
+	apply(event: UiEvent, seq?: number): void;
+	setError(message: string | null): void;
+	setConnection(state: State["connection"]): void;
+	setModels(response: ModelsResponse): void;
+	setSessions(sessions: SessionSummary[]): void;
+	setCurrentId(id: string): void;
+	setCurrentModel(model: ModelSummary): void;
+};
+
+function withDelta(message: UiMessage, event: Extract<UiEvent, { kind: "delta" }>): UiMessage {
+	const blocks = [...message.blocks];
+	const existing = blocks[event.contentIndex];
+	const block: UiBlock =
+		event.channel === "text"
+			? { type: "text", text: (existing?.type === "text" ? existing.text : "") + event.delta }
+			: { type: "thinking", text: (existing?.type === "thinking" ? existing.text : "") + event.delta };
+	blocks[event.contentIndex] = block;
+	return { ...message, blocks };
+}
+
+function applyOutput(tool: UiTool, text: string, mode: "replace" | "append"): UiTool {
+	const next = mode === "append" ? `${tool.output ?? ""}${text}` : text;
+	return { ...tool, output: next.length > MAX_TOOL_OUTPUT ? `…${next.slice(-MAX_TOOL_OUTPUT)}` : next };
+}
+
+export const useStore = create<State>((set, get) => ({
+	messages: [],
+	tools: {},
+	queue: { steering: [], followUp: [] },
+	retry: null,
+	compaction: null,
+	approvals: [],
+	usage: undefined,
+	contextUsage: null,
+	run: {},
+	isStreaming: false,
+	model: "",
+	modelProvider: undefined,
+	models: [],
+	providers: [],
+	sessions: [],
+	sessionId: "",
+	sessionName: undefined,
+	thinkingLevel: "off",
+	availableThinkingLevels: [],
+	cwd: "",
+	seq: 0,
+	persisted: false,
+	projectTrusted: true,
+	trustRequired: false,
+	connection: "connecting",
+	error: null,
+	draft: "",
+	steerMode: false,
+
+	setDraft(text) {
+		set({ draft: text });
+	},
+
+	setSteerMode(value) {
+		set({ steerMode: value });
+	},
+
+	load(snapshot) {
+		const current = get();
+		// A snapshot for the same session is a full state replacement, but it must
+		// not undo live events that arrived after it was taken. A different session
+		// always wins: its sequence starts at zero.
+		if (current.sessionId === snapshot.id && snapshot.seq < current.seq) return;
+		const tools: Record<string, UiTool> = {};
+		for (const tool of snapshot.tools) tools[tool.toolCallId] = tool;
+		set({
+			messages: snapshot.messages,
+			tools,
+			queue: snapshot.queue,
+			retry: snapshot.retry,
+			compaction: snapshot.compaction,
+			approvals: snapshot.approvals,
+			usage: snapshot.usage,
+			contextUsage: snapshot.contextUsage,
+			run: snapshot.run,
+			isStreaming: snapshot.isStreaming,
+			model: snapshot.model,
+			modelProvider: snapshot.modelProvider,
+			sessionId: snapshot.id,
+			sessionName: snapshot.name,
+			thinkingLevel: snapshot.thinkingLevel,
+			availableThinkingLevels: snapshot.availableThinkingLevels,
+			cwd: snapshot.cwd,
+			seq: snapshot.seq,
+			persisted: snapshot.persisted,
+			projectTrusted: snapshot.projectTrusted,
+			trustRequired: snapshot.trustRequired,
+		});
+	},
+
+	loadCurrent(snapshot) {
+		if (get().sessionId === snapshot.id) get().load(snapshot);
+	},
+
+	setError(message) {
+		set({ error: message });
+	},
+
+	setConnection(state) {
+		set({ connection: state });
+	},
+
+	setModels(response) {
+		set({
+			models: response.models,
+			providers: response.providers,
+			...(response.current ? { model: response.current.id, modelProvider: response.current.provider } : {}),
+		});
+	},
+
+	setSessions(sessions) {
+		// A list refresh must not switch the page's session: the host's `currentId`
+		// is shared, and another tab may have opened something else. Only explicit
+		// create/open actions change `sessionId`.
+		set({ sessions });
+	},
+
+	setCurrentId(id) {
+		set({ sessionId: id });
+	},
+
+	setCurrentModel(model) {
+		set({ model: model.id, modelProvider: model.provider });
+	},
+
+	apply(event, seq = 0) {
+		const current = get();
+		if (seq > 0 && seq <= current.seq) return;
+		if (seq > 0) set({ seq });
+		switch (event.kind) {
+			case "message":
+				set((state) => ({ messages: [...state.messages, event.message] }));
+				return;
+			case "delta":
+				set((state) => ({
+					messages: state.messages.map((message) =>
+						message.id === event.messageId ? withDelta(message, event) : message,
+					),
+				}));
+				return;
+			case "message_end":
+				set((state) => ({
+					messages: state.messages.some((message) => message.id === event.message.id)
+						? state.messages.map((message) =>
+								message.id === event.message.id ? event.message : message,
+							)
+						: [...state.messages, event.message],
+				}));
+				return;
+			case "tool_start":
+				set((state) => {
+					const tools: Record<string, UiTool> = {
+						...state.tools,
+						[event.toolCallId]: {
+							toolCallId: event.toolCallId,
+							toolName: event.toolName,
+							state: "running",
+							startedAt: Date.now(),
+						},
+					};
+					const keys = Object.keys(tools);
+					if (keys.length > MAX_TOOL_ROWS) {
+						for (const key of keys.slice(0, keys.length - MAX_TOOL_ROWS)) delete tools[key];
+					}
+					return { tools };
+				});
+				return;
+			case "tool_update":
+				set((state) => {
+					const tool = state.tools[event.toolCallId];
+					if (!tool) return {};
+					return { tools: { ...state.tools, [event.toolCallId]: applyOutput(tool, event.text, event.mode) } };
+				});
+				return;
+			case "tool_end":
+				set((state) => {
+					const existing = state.tools[event.toolCallId];
+					return {
+						tools: {
+							...state.tools,
+							[event.toolCallId]: {
+								toolCallId: event.toolCallId,
+								toolName: event.toolName,
+								state: event.isError ? "error" : "ok",
+								startedAt: existing?.startedAt ?? Date.now(),
+								...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
+								...(event.summary ? { summary: event.summary } : {}),
+								...(event.patch ? { patch: event.patch } : {}),
+								...(existing?.output ? { output: existing.output } : {}),
+							},
+						},
+					};
+				});
+				return;
+			case "status":
+				set((state) => ({
+					isStreaming: event.isStreaming,
+					run: event.isStreaming
+						? { startedAt: event.startedAt ?? state.run.startedAt }
+						: {},
+				}));
+				return;
+			case "queue":
+				set({ queue: { steering: event.steering, followUp: event.followUp } });
+				return;
+			case "retry":
+				set({ retry: event.retry });
+				return;
+			case "compaction":
+				set({ compaction: event.compaction });
+				return;
+			case "model":
+				set({ model: event.model, modelProvider: event.provider });
+				return;
+			case "thinking":
+				set({ thinkingLevel: event.level, availableThinkingLevels: event.available });
+				return;
+			case "session":
+				set({ sessionName: event.name });
+				return;
+			case "usage":
+				set({ usage: event.usage, contextUsage: event.contextUsage });
+				return;
+			case "approval":
+				set((state) => ({
+					approvals: state.approvals.some((approval) => approval.id === event.approval.id)
+						? state.approvals
+						: [...state.approvals, event.approval],
+				}));
+				return;
+			case "approval_resolved":
+				set((state) => ({ approvals: state.approvals.filter((approval) => approval.id !== event.id) }));
+				return;
+			case "error":
+				set({ error: event.message });
+				return;
+			default:
+				return;
+		}
+	},
+}));

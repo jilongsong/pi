@@ -1,0 +1,540 @@
+// The Node server: REST for commands, SSE for everything the agent emits.
+// Single user, loopback only. No auth in this version.
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono, type Context } from "hono";
+import { streamSSE } from "hono/streaming";
+import {
+	approvalDecisionSchema,
+	compactRequestSchema,
+	editMessageRequestSchema,
+	forkRequestSchema,
+	importModelsRequestSchema,
+	modelEditSchema,
+	modelProviderPatchSchema,
+	navigateRequestSchema,
+	promptRequestSchema,
+	providerApiKeyRequestSchema,
+	renameRequestSchema,
+	setModelRequestSchema,
+	setThinkingRequestSchema,
+	setToolsRequestSchema,
+	trustRequestSchema,
+} from "../contract/api.ts";
+import type { UiEvent } from "../contract/events.ts";
+import { SessionHost, type HostedSession } from "./session-host.ts";
+
+// The desktop shell launches this process with ELECTRON_RUN_AS_NODE=1. Keeping it
+// in our environment would make any worker the agent starts through
+// process.execPath run as Node instead of Electron.
+delete process.env.ELECTRON_RUN_AS_NODE;
+
+const port = Number(process.env.MILO_WEB_PORT ?? 8787);
+const cwd = process.env.MILO_WEB_CWD ?? process.cwd();
+
+const host = new SessionHost();
+await host.init(cwd);
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+const webRoot = process.env.MILO_WEB_WEB_ROOT;
+
+const app = new Hono();
+
+// Loopback is not an authorization boundary: any page in a local browser can
+// reach this port. A browser request is only honored when its Origin matches the
+// Host it addressed. Non-browser clients send no Origin and keep working; they
+// already run with this user's privileges, so they are not the threat here.
+app.use("*", async (c, next) => {
+	const origin = c.req.header("origin");
+	if (origin && origin !== `http://${c.req.header("host") ?? ""}`) {
+		return c.json({ error: "cross-origin request rejected" }, 403);
+	}
+	if (c.req.header("sec-fetch-site") === "cross-site") {
+		return c.json({ error: "cross-site request rejected" }, 403);
+	}
+	// DNS rebinding: the packaged page is only ever served as 127.0.0.1.
+	if (webRoot && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(c.req.header("host") ?? "")) {
+		return c.json({ error: "unexpected host" }, 403);
+	}
+	await next();
+});
+
+async function currentSession(): Promise<HostedSession> {
+	if (host.currentId) {
+		try {
+			return await host.open(host.currentId);
+		} catch {
+			// The current session was deleted or its file is gone; start fresh.
+		}
+	}
+	return host.create();
+}
+
+// Session list and lifecycle -------------------------------------------------
+
+app.get("/api/v1/sessions", async (c) => c.json(await host.list()));
+
+app.post("/api/v1/sessions", async (c) => {
+	try {
+		return c.json((await host.create()).snapshot(), 201);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.get("/api/v1/sessions/:id", async (c) => {
+	try {
+		return c.json((await host.ensure(c.req.param("id"))).snapshot());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+app.post("/api/v1/sessions/:id/open", async (c) => {
+	try {
+		return c.json((await host.open(c.req.param("id"))).snapshot());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+app.delete("/api/v1/sessions/:id", async (c) => {
+	try {
+		const deleted = await host.delete(c.req.param("id"));
+		return deleted ? c.json({ ok: true }) : c.json({ error: "Unknown session" }, 404);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.patch("/api/v1/sessions/:id", async (c) => {
+	const parsed = renameRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		await host.rename(c.req.param("id"), parsed.data.name);
+		return c.json({ ok: true });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+app.post("/api/v1/sessions/:id/fork", async (c) => {
+	const parsed = forkRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		const forked = await host.fork(c.req.param("id"), parsed.data.entryId, parsed.data.position ?? "before");
+		return c.json(forked.snapshot(), 201);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.get("/api/v1/sessions/:id/tree", async (c) => {
+	try {
+		return c.json(await host.tree(c.req.param("id")));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+// Prompting and message operations -------------------------------------------
+
+app.post("/api/v1/sessions/:id/prompt", async (c) => {
+	const parsed = promptRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		const hosted = await host.ensure(c.req.param("id"));
+		// Not awaited: the turn can run for minutes, the answer goes over SSE.
+		void hosted.prompt(parsed.data.text, parsed.data.streamingBehavior).catch((error: unknown) => {
+			hosted.broadcast({ kind: "error", message: errorMessage(error) });
+		});
+		return c.json({ ok: true }, 202);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+app.post("/api/v1/sessions/:id/abort", async (c) => {
+	try {
+		await (await host.ensure(c.req.param("id"))).abort();
+		return c.json({ ok: true });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+app.post("/api/v1/sessions/:id/messages/:entryId/edit", async (c) => {
+	const parsed = editMessageRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		const snapshot = await host.editMessage(
+			c.req.param("id"),
+			c.req.param("entryId"),
+			parsed.data.content,
+			parsed.data.resend ?? true,
+		);
+		return c.json(snapshot);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/sessions/:id/messages/:entryId/regenerate", async (c) => {
+	try {
+		return c.json(await host.regenerate(c.req.param("id"), c.req.param("entryId")));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/sessions/:id/messages/:entryId/omit", async (c) => {
+	try {
+		return c.json(await host.omitMessage(c.req.param("id"), c.req.param("entryId")));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/sessions/:id/navigate", async (c) => {
+	const parsed = navigateRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		return c.json(await host.navigate(c.req.param("id"), parsed.data.entryId, parsed.data.summarize ?? false));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/sessions/:id/compact", async (c) => {
+	const parsed = compactRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		return c.json(await host.compact(c.req.param("id"), parsed.data.instructions));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/sessions/:id/queue/clear", async (c) => {
+	try {
+		return c.json(await host.clearQueue(c.req.param("id")));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+// Models, tools, trust -------------------------------------------------------
+
+app.get("/api/v1/sessions/:id/models", async (c) => {
+	try {
+		return c.json(await host.listModels(c.req.param("id")));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+app.post("/api/v1/sessions/:id/providers/:providerId/api-key", async (c) => {
+	const parsed = providerApiKeyRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		await host.saveProviderApiKey(c.req.param("id"), c.req.param("providerId"), parsed.data.apiKey);
+		return c.json(await host.listModels(c.req.param("id")));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/sessions/:id/model", async (c) => {
+	const parsed = setModelRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		const model = await host.setModel(
+			c.req.param("id"),
+			parsed.data.provider,
+			parsed.data.id,
+			parsed.data.persist ?? true,
+		);
+		return c.json({ ok: true, model, snapshot: (await host.ensure(c.req.param("id"))).snapshot() });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/sessions/:id/thinking", async (c) => {
+	const parsed = setThinkingRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		const level = await host.setThinking(c.req.param("id"), parsed.data.level, parsed.data.persist ?? true);
+		return c.json({ ok: true, level, snapshot: (await host.ensure(c.req.param("id"))).snapshot() });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.get("/api/v1/sessions/:id/tools", async (c) => {
+	try {
+		return c.json({ tools: await host.tools(c.req.param("id")) });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+app.post("/api/v1/sessions/:id/tools", async (c) => {
+	const parsed = setToolsRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		await host.setTools(c.req.param("id"), parsed.data.names);
+		return c.json({ ok: true });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/sessions/:id/trust", async (c) => {
+	const parsed = trustRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		return c.json(await host.setTrust(c.req.param("id"), parsed.data.trusted));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.get("/api/v1/sessions/:id/export", async (c) => {
+	const format = c.req.query("format") === "html" ? "html" : "jsonl";
+	try {
+		const file = await host.exportSession(c.req.param("id"), format);
+		c.header("Content-Type", file.contentType);
+		c.header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
+		return c.body(file.content);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/sessions/:id/approvals/:approvalId", async (c) => {
+	const parsed = approvalDecisionSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		const hosted = await host.ensure(c.req.param("id"));
+		const ok = hosted.decideApproval(c.req.param("approvalId"), parsed.data.decision);
+		return ok ? c.json({ ok: true }) : c.json({ error: "Approval not found" }, 404);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+// SSE -----------------------------------------------------------------------
+
+/** One session stream. The snapshot is authoritative; queued events cover the write window. */
+function sessionEvents(c: Context, hosted: HostedSession) {
+	return streamSSE(c, async (stream) => {
+		let stop = (): void => {};
+		const done = new Promise<void>((resolve) => {
+			stop = resolve;
+		});
+		let ready = false;
+		const queued: Array<{ event: UiEvent; seq: number }> = [];
+		const write = (event: UiEvent, seq: number): void => {
+			void stream
+				.writeSSE({ id: String(seq), event: "ui", data: JSON.stringify({ sessionId: hosted.id, seq, event }) })
+				.catch(() => stop());
+		};
+		const unsubscribe = hosted.subscribe((event, seq) => {
+			if (!ready) {
+				queued.push({ event, seq });
+				return;
+			}
+			write(event, seq);
+		});
+		const snapshot = hosted.snapshot();
+		await stream
+			.writeSSE({ id: String(snapshot.seq), event: "snapshot", data: JSON.stringify(snapshot) })
+			.catch(() => stop());
+		ready = true;
+		for (const item of queued) {
+			if (item.seq > snapshot.seq) write(item.event, item.seq);
+		}
+		const heartbeat = setInterval(() => {
+			void stream.writeSSE({ event: "ping", data: "" }).catch(() => stop());
+		}, 15000);
+		stream.onAbort(() => stop());
+		await done;
+		clearInterval(heartbeat);
+		unsubscribe();
+	});
+}
+
+app.get("/api/v1/sessions/:id/events", async (c) => {
+	try {
+		const hosted = await host.ensure(c.req.param("id"));
+		return sessionEvents(c, hosted);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+app.get("/api/v1/events", (c) =>
+	streamSSE(c, async (stream) => {
+		let stop = (): void => {};
+		const done = new Promise<void>((resolve) => {
+			stop = resolve;
+		});
+		const write = (event: unknown): void => {
+			void stream
+				.writeSSE({ event: "host", data: JSON.stringify(event) })
+				.catch(() => stop());
+		};
+		const unsubscribe = host.subscribe(write);
+		write({ kind: "sessions_changed" });
+		const heartbeat = setInterval(() => {
+			void stream.writeSSE({ event: "ping", data: "" }).catch(() => stop());
+		}, 15000);
+		stream.onAbort(() => stop());
+		await done;
+		clearInterval(heartbeat);
+		unsubscribe();
+	}),
+);
+
+// Backward-compatible "current session" aliases ------------------------------
+
+app.get("/api/v1/session", async (c) => c.json((await currentSession()).snapshot()));
+
+app.get("/api/v1/session/events", async (c) => sessionEvents(c, await currentSession()));
+
+app.post("/api/v1/session/prompt", async (c) => {
+	const parsed = promptRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	const hosted = await currentSession();
+	void hosted.prompt(parsed.data.text, parsed.data.streamingBehavior).catch((error: unknown) => {
+		hosted.broadcast({ kind: "error", message: errorMessage(error) });
+	});
+	return c.json({ ok: true }, 202);
+});
+
+app.post("/api/v1/session/abort", async (c) => {
+	await (await currentSession()).abort();
+	return c.json({ ok: true });
+});
+
+app.get("/api/v1/models", async (c) => c.json(await host.listModels((await currentSession()).id)));
+
+app.get("/api/v1/model-settings", async (c) => {
+	try {
+		return c.json(await host.modelSettings());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.patch("/api/v1/model-settings/providers/:providerId", async (c) => {
+	const parsed = modelProviderPatchSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		return c.json(await host.updateModelProvider(c.req.param("providerId"), parsed.data));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.put("/api/v1/model-settings/providers/:providerId/models/:modelId", async (c) => {
+	const parsed = modelEditSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		return c.json(
+			await host.editModel(c.req.param("providerId"), c.req.param("modelId"), parsed.data),
+		);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.delete("/api/v1/model-settings/providers/:providerId/models/:modelId", async (c) => {
+	try {
+		return c.json(await host.deleteModel(c.req.param("providerId"), c.req.param("modelId")));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/model-settings/providers/:providerId/fetch-models", async (c) => {
+	try {
+		return c.json({ models: await host.fetchProviderModels(c.req.param("providerId")) });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/model-settings/providers/:providerId/import-models", async (c) => {
+	const parsed = importModelsRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		return c.json(await host.importModels(c.req.param("providerId"), parsed.data.models));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/session/model", async (c) => {
+	const parsed = setModelRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		const hosted = await currentSession();
+		const model = await host.setModel(hosted.id, parsed.data.provider, parsed.data.id, parsed.data.persist ?? true);
+		return c.json({ ok: true, model, snapshot: hosted.snapshot() });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/session/thinking", async (c) => {
+	const parsed = setThinkingRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		const hosted = await currentSession();
+		const level = await host.setThinking(hosted.id, parsed.data.level, parsed.data.persist ?? true);
+		return c.json({ ok: true, level, snapshot: hosted.snapshot() });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+// Static page ---------------------------------------------------------------
+
+// The desktop build serves the built SPA from the same origin as the API, so the
+// page's relative fetches and EventSource work without a Vite proxy. Development
+// leaves this unset and Vite serves the page.
+if (webRoot) {
+	app.use("/*", serveStatic({ root: webRoot }));
+	// SPA fallback: unknown API paths must stay 404 instead of returning HTML.
+	app.get("*", (c, next) =>
+		c.req.path.startsWith("/api/") ? next() : serveStatic({ root: webRoot, path: "index.html" })(c, next),
+	);
+}
+
+// The desktop shell stops the server through this route, so a running turn is
+// disposed (session file flushed) before the process goes away.
+app.post("/api/v1/shutdown", (c) => {
+	void shutdown();
+	return c.json({ ok: true });
+});
+
+const httpServer = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, (info) => {
+	console.log(`milo-web: http://127.0.0.1:${info.port}  (cwd ${cwd})`);
+});
+
+async function shutdown(): Promise<void> {
+	try {
+		await host.dispose();
+	} catch {
+		// Shutdown must not trap the process.
+	}
+	httpServer.close();
+	setTimeout(() => process.exit(0), 200).unref();
+}
+process.once("SIGINT", () => void shutdown());
+process.once("SIGTERM", () => void shutdown());

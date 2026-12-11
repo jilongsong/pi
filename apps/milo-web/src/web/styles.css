@@ -1,0 +1,435 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Apple-flavoured tokens. Colors are macOS system colors; the card tokens are
+ * translucent on purpose: they are meant to sit over the page's light field and
+ * be read through either `backdrop-blur` or LiquidGlass.
+ */
+:root {
+	--radius: 0.875rem;
+
+	/* The canvas carries the tint and a faint blue bloom; the content island stays white. */
+	--background: #ededf0;
+	--surface: #ffffff;
+	--foreground: #1d1d1f;
+
+	--card: rgb(255 255 255 / 0.66);
+	--card-foreground: #1d1d1f;
+	--popover: rgb(255 255 255 / 0.92);
+	--popover-foreground: #1d1d1f;
+
+	--primary: #0071e3;
+	--primary-foreground: #ffffff;
+	--secondary: rgb(0 0 0 / 0.05);
+	--secondary-foreground: #1d1d1f;
+	--muted: rgb(0 0 0 / 0.04);
+	--muted-foreground: #6e6e73;
+	--accent: rgb(0 113 227 / 0.12);
+	--accent-foreground: #0062c4;
+
+	/* Selection is neutral; blue stays for primary actions and live state. */
+	--selected: rgb(0 0 0 / 0.06);
+	--selected-hover: rgb(0 0 0 / 0.035);
+	--destructive: #ff3b30;
+	--destructive-foreground: #ffffff;
+
+	/* Text variants that clear 4.5:1 on their surface; the fill colors above are for dots and bars. */
+	--destructive-text: #c4001a;
+	--success-text: #1b6b2f;
+	--running-text: #0055b3;
+
+	--border: rgb(0 0 0 / 0.08);
+	--input: rgb(0 0 0 / 0.06);
+	--ring: rgb(0 113 227 / 0.45);
+
+	--glass-shadow: 0 1px 1px rgb(0 0 0 / 0.04), 0 16px 40px -16px rgb(0 0 0 / 0.22);
+	--glass-highlight: rgb(255 255 255 / 0.7);
+
+	/* The composer is the only floating slab; keep its shadow soft and close. */
+	--composer-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 10px 28px -18px rgb(0 0 0 / 0.24),
+		inset 0 1px 0 var(--glass-highlight);
+	--composer-shadow-focus: 0 0 0 3px color-mix(in oklab, var(--primary) 12%, transparent),
+		0 10px 28px -18px rgb(0 0 0 / 0.24), inset 0 1px 0 var(--glass-highlight);
+
+	/* LiquidGlass rim: a bright hairline on light glass, a quiet one on dark. */
+	--lg-rim: rgb(255 255 255 / 0.55);
+	--lg-rim-soft: rgb(255 255 255 / 0.3);
+	--lg-sheen: 1;
+}
+
+.dark {
+	--background: #0a0a0c;
+	--surface: #131315;
+	--foreground: #f5f5f7;
+
+
+	--card: rgb(28 28 30 / 0.6);
+	--card-foreground: #f5f5f7;
+	--popover: rgb(28 28 30 / 0.92);
+	--popover-foreground: #f5f5f7;
+
+	--primary: #0a84ff;
+	--primary-foreground: #ffffff;
+	--secondary: rgb(255 255 255 / 0.08);
+	--secondary-foreground: #f5f5f7;
+	--muted: rgb(255 255 255 / 0.06);
+	--muted-foreground: #98989d;
+	--accent: rgb(10 132 255 / 0.2);
+	--accent-foreground: #64b5ff;
+
+	--selected: rgb(255 255 255 / 0.1);
+	--selected-hover: rgb(255 255 255 / 0.06);
+	--destructive: #ff453a;
+	--destructive-foreground: #ffffff;
+
+	--destructive-text: #ff6961;
+	--success-text: #5fd47a;
+	--running-text: #64b5ff;
+
+	--border: rgb(255 255 255 / 0.12);
+	--input: rgb(255 255 255 / 0.08);
+	--ring: rgb(10 132 255 / 0.55);
+
+	--glass-shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 20px 48px -20px rgb(0 0 0 / 0.9);
+	--glass-highlight: rgb(255 255 255 / 0.16);
+
+	--composer-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 14px 32px -20px rgb(0 0 0 / 0.75),
+		inset 0 1px 0 var(--glass-highlight);
+	--composer-shadow-focus: 0 0 0 3px color-mix(in oklab, var(--primary) 18%, transparent),
+		0 14px 32px -20px rgb(0 0 0 / 0.75), inset 0 1px 0 var(--glass-highlight);
+
+	/* Match the card border: 12% white instead of a 55% white hairline. */
+	--lg-rim: rgb(255 255 255 / 0.12);
+	--lg-rim-soft: rgb(255 255 255 / 0.05);
+	--lg-sheen: 0.4;
+}
+
+@theme inline {
+	--color-background: var(--background);
+	--color-surface: var(--surface);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-selected: var(--selected);
+	--color-selected-hover: var(--selected-hover);
+	--color-destructive: var(--destructive);
+	--color-destructive-foreground: var(--destructive-foreground);
+	--color-destructive-text: var(--destructive-text);
+	--color-success-text: var(--success-text);
+	--color-running-text: var(--running-text);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+
+	--font-sans:
+		-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", "PingFang SC",
+		"Microsoft YaHei", sans-serif;
+	--font-mono: "SF Mono", ui-monospace, "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+
+	/* One curve for every transition in the app. */
+	--ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+
+	--radius-sm: calc(var(--radius) - 6px);
+	--radius-md: calc(var(--radius) - 3px);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) + 6px);
+	--radius-2xl: calc(var(--radius) + 14px);
+}
+
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+
+	html,
+	body,
+	#root {
+		height: 100%;
+	}
+
+	body {
+		@apply bg-background text-foreground antialiased;
+		font-family: var(--font-sans);
+		text-rendering: optimizeLegibility;
+	}
+
+	::selection {
+		background: color-mix(in oklab, var(--primary) 24%, transparent);
+	}
+
+	/*
+	 * Scrollbars are hidden app-wide. The page still scrolls by wheel, trackpad
+	 * and keyboard; only the chrome is gone, which keeps the surfaces quiet and
+	 * the panel edges clean.
+	 */
+	* {
+		scrollbar-width: none;
+		-ms-overflow-style: none;
+	}
+	::-webkit-scrollbar {
+		width: 0;
+		height: 0;
+		display: none;
+	}
+}
+
+/* A cheap glass for surfaces that do not need SVG refraction. */
+/*
+ * The window canvas: a cool tint with one soft bloom in the top-left, so the
+ * sidebar has depth without a material of its own. The white island sits on
+ * top of it and separates by tone only; no border anywhere.
+ */
+@utility app-canvas {
+	background:
+		radial-gradient(760px 420px at 4% -6%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 68%),
+		var(--background);
+}
+
+@utility glass-surface {
+	background: var(--card);
+	backdrop-filter: blur(28px) saturate(180%);
+	-webkit-backdrop-filter: blur(28px) saturate(180%);
+	border: 1px solid var(--border);
+	box-shadow: var(--glass-shadow);
+}
+
+/*
+ * The composer slab. Deliberately the only large glass surface on the page:
+ * the rail is chrome, the thread has no material at all.
+ */
+@utility composer-shell {
+	/* No ambient field behind it any more, so the edge has to be a hairline. */
+	border: 1px solid var(--border);
+	background: rgb(255 255 255 / 0.8);
+	box-shadow: var(--composer-shadow);
+	backdrop-filter: blur(28px) saturate(180%);
+	-webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+.dark .composer-shell {
+	border-color: rgb(255 255 255 / 0.1);
+	background: rgb(30 30 32 / 0.82);
+}
+.composer-shell:focus-within {
+	border-color: color-mix(in oklab, var(--primary) 26%, var(--border));
+	box-shadow: var(--composer-shadow-focus);
+}
+
+/*
+ * Content dissolves before it reaches the composer instead of being cut by it.
+ * The composer sits in flow, so this fade only ever touches the last few lines.
+ */
+@utility thread-fade {
+	mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 64px), transparent 100%);
+	-webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 64px), transparent 100%);
+}
+
+/* The 1px top highlight that makes glass read as glass. */
+@utility glass-edge {
+	position: relative;
+}
+@utility glass-surface-edge {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto 0;
+	height: 1px;
+	background: linear-gradient(90deg, transparent, var(--glass-highlight), transparent);
+	pointer-events: none;
+}
+
+/*
+ * LiquidGlass paints its own drop shadow on `.glass` (8rem black at 0.75 alpha
+ * in its light preset). Constrain it to this app's scale without touching the
+ * library's inline styles, which cannot be overridden by props.
+ */
+.pi-glass .glass {
+	box-shadow:
+		0 1px 2px rgb(0 0 0 / 0.06),
+		0 24px 64px -28px rgb(0 0 0 / 0.45) !important;
+}
+
+.dark .pi-glass .glass {
+	box-shadow:
+		0 1px 2px rgb(0 0 0 / 0.5),
+		0 28px 72px -28px rgb(0 0 0 / 0.95) !important;
+}
+/* Entrance animations for overlays. Kept as plain CSS: the utilities from
+ * tw-animate-css rewrite `transform`, which would drop the centering translate
+ * on a fixed dialog. */
+@keyframes pi-overlay-in {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+@keyframes pi-dialog-in {
+	from { opacity: 0; transform: translateY(10px) scale(0.97); }
+	to { opacity: 1; transform: none; }
+}
+@keyframes pi-sheet-in {
+	from { transform: translateY(100%); }
+	to { transform: translateY(0); }
+}
+/* History panel and its rows enter with a small drift, never a bounce. */
+@keyframes pi-panel-in {
+	from { opacity: 0; transform: translateX(10px); }
+	to { opacity: 1; transform: none; }
+}
+.animate-panel-in { animation: pi-panel-in 260ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+.animate-overlay-in { animation: pi-overlay-in 180ms ease-out; }
+.animate-dialog-in { animation: pi-dialog-in 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.animate-sheet-in { animation: pi-sheet-in 280ms cubic-bezier(0.22, 1, 0.36, 1); }
+/*
+ * `screen` lifts the rim on a light field, which is what makes glass read as
+ * glass there. On black it adds the hairline on top of the backdrop and looks
+ * brighter than the 12% white it actually is, so dark mode blends normally.
+ */
+.dark [data-rim] {
+	mix-blend-mode: normal;
+}.dark [data-rim] {
+	mix-blend-mode: normal;
+}
+
+/*
+ * Assistant prose. The type stays close to body size on purpose: the
+ * conversation is the page, and a report-heavy answer must not turn into a
+ * second app. Hierarchy comes from weight and spacing, not from large headings.
+ */
+.md {
+	font-size: 14px;
+	line-height: 22px;
+	letter-spacing: -0.003em;
+	overflow-wrap: anywhere;
+}
+.md > :first-child {
+	margin-top: 0;
+}
+.md > :last-child {
+	margin-bottom: 0;
+}
+.md p {
+	margin: 0 0 10px;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+	margin: 16px 0 7px;
+	font-weight: 600;
+	line-height: 1.42;
+	letter-spacing: -0.012em;
+}
+.md h1 {
+	font-size: 17px;
+}
+.md h2 {
+	font-size: 15.5px;
+}
+.md h3 {
+	font-size: 14.5px;
+}
+.md h4 {
+	font-size: 14px;
+	color: var(--muted-foreground);
+}
+.md ul,
+.md ol {
+	margin: 0 0 10px;
+	padding-left: 1.35em;
+}
+/* Tailwind's preflight removes markers; prose needs them back. */
+.md ul {
+	list-style: disc;
+}
+.md ol {
+	list-style: decimal;
+}
+.md li {
+	margin: 2px 0;
+}
+.md li > p {
+	margin: 0 0 4px;
+}
+.md li::marker {
+	color: var(--muted-foreground);
+}
+.md blockquote {
+	margin: 0 0 10px;
+	padding: 1px 0 1px 12px;
+	border-left: 2px solid var(--border);
+	color: var(--muted-foreground);
+}
+.md code {
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	border-radius: 4px;
+	padding: 1px 4px;
+	background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.md pre {
+	margin: 0 0 12px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: color-mix(in oklab, var(--foreground) 4%, transparent);
+	overflow: auto;
+}
+.md pre code {
+	padding: 0;
+	border-radius: 0;
+	background: none;
+	font-size: 12px;
+	line-height: 19px;
+}
+.md a {
+	color: var(--primary);
+	text-decoration: none;
+	border-bottom: 1px solid color-mix(in oklab, var(--primary) 32%, transparent);
+}
+.md a:hover {
+	border-bottom-color: var(--primary);
+}
+.md hr {
+	margin: 14px 0;
+	border: 0;
+	border-top: 1px solid var(--border);
+}
+.md table {
+	width: 100%;
+	margin: 0 0 12px;
+	border-collapse: collapse;
+	font-size: 13px;
+	line-height: 20px;
+}
+.md th,
+.md td {
+	padding: 5px 8px;
+	text-align: left;
+	vertical-align: top;
+	border-bottom: 1px solid var(--border);
+}
+.md th {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--muted-foreground);
+}
+.md img {
+	max-width: 100%;
+	height: auto;
+	margin: 4px 0;
+	border-radius: 10px;
+}
+.md input[type="checkbox"] {
+	margin: 0 0.4em 0 0;
+	vertical-align: middle;
+}
