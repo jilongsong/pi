@@ -1,0 +1,69 @@
+{
+	"name": "agent-browser",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Embedded multi-tab browser for Electron apps: a WebContentsView kernel driven over IPC by humans and over a token-guarded loopback bridge by agents, plus a React shell and a framework-agnostic client",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./src/core/index.ts",
+			"default": "./src/core/index.ts"
+		},
+		"./main": "./src/main/index.cjs",
+		"./preload": "./src/preload/index.cjs",
+		"./client": {
+			"types": "./src/client/index.ts",
+			"default": "./src/client/index.ts"
+		},
+		"./ui": {
+			"types": "./ui/index.ts",
+			"default": "./ui/index.ts"
+		},
+		"./types": {
+			"types": "./src/types.ts",
+			"default": "./src/types.ts"
+		},
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"src",
+		"ui",
+		"README.md"
+	],
+	"scripts": {
+		"test": "vitest --run",
+		"check:ui": "tsc --noEmit -p ui/tsconfig.json",
+		"check:main": "node --check src/main/browser-panel.cjs && node --check src/main/browser-bridge.cjs && node --check src/main/page-blocks-script.cjs && node --check src/main/channels.cjs && node --check src/main/index.cjs && node --check src/preload/index.cjs"
+	},
+	"peerDependencies": {
+		"electron": ">=33",
+		"react": "^19.0.0",
+		"react-dom": "^19.0.0"
+	},
+	"peerDependenciesMeta": {
+		"electron": {
+			"optional": true
+		},
+		"react": {
+			"optional": true
+		},
+		"react-dom": {
+			"optional": true
+		}
+	},
+	"dependencies": {
+		"clsx": "2.1.1",
+		"lucide-react": "1.89.0",
+		"tailwind-merge": "3.7.3"
+	},
+	"devDependencies": {
+		"@types/react": "19.2.14",
+		"@types/react-dom": "19.2.3",
+		"react": "19.3.0",
+		"react-dom": "19.3.0",
+		"vitest": "4.1.12"
+	},
+	"engines": {
+		"node": ">=22.19.0"
+	}
+}

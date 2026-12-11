@@ -1,0 +1,16 @@
+{
+  "name": "@earendil-works/milo-desktop",
+  "productName": "Milo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/main.mjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "start": "electron .",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "electron": "45.7.0"
+  }
+}

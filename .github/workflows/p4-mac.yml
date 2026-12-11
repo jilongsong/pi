@@ -439,7 +439,7 @@ jobs:
           package-manager-cache: false
 
       # The smoke test's release test imports the checkout's test support, whose packages resolve to their built
-      # `dist/` (pi-ai's utils have no source export). `build:offline`, as release:p4:local builds: `build` would
+      # `dist/` (pi-ai's utils have no source export). `build:offline`, as apps/p4/scripts/release-local.ts builds: `build` would
       # regenerate pi-ai's tracked model files from today's catalogs, and the smoke test refuses a changed checkout. The
       # app's Pi itself runs on the app's own Node.
       - name: Install and build the checkout

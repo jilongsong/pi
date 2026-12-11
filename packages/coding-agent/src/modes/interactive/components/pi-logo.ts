@@ -7,7 +7,8 @@ const YELLOW = rgbColor(234, 182, 93);
 const RESET = "\x1b[0m";
 
 /**
- * The pi logo: 4 cells wide and 2 lines tall. Each cell shows two square pixels with half blocks:
+ * The app logo: 4 cells wide and 2 lines tall. Each cell shows two square pixels with half blocks.
+ * The shape is a placeholder until the Milo mark is designed:
  *
  *   coral coral coral .
  *   blue  .     coral .
@@ -33,8 +34,8 @@ export function supportsPiLogo(): boolean {
 	return !isAppleTerminalSession();
 }
 
-/** Text fallback for the logo: "Pi" with the logo's coral and yellow. */
+/** Text fallback for the logo: "Milo" with the logo's coral and yellow. */
 export function piWordmark(): string {
 	const mode = theme.getColorMode();
-	return `${foregroundAnsi(CORAL, mode)}P${RESET}${foregroundAnsi(YELLOW, mode)}i${RESET}`;
+	return `${foregroundAnsi(CORAL, mode)}M${RESET}${foregroundAnsi(YELLOW, mode)}ilo${RESET}`;
 }

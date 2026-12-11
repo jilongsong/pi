@@ -8,7 +8,8 @@
 // the execute mode, it refuses before it touches the output directory or builds anything, and it checks pi-env's
 // tarball for them again. Then the release test runs against the install, and with `--bench` the skeleton's and the
 // harness's benches (the latter fails when a worker passed its 55 MiB budget). Run from the repository root:
-//   npm run release:p4:local -- --out /tmp/p4-release [--force] [--skip-test] [--bench]
+//   node --disable-warning=ExperimentalWarning apps/p4/scripts/release-local.ts --out /tmp/p4-release [--force]
+//     [--skip-test] [--bench]
 
 import { execFileSync } from "node:child_process";
 import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -16,7 +17,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { parseArgs } from "node:util";
 import { buildRelease, P4, REPOSITORY, type WorkspacePackage, workspacePackage } from "./build-release.ts";
 
-const USAGE = `Usage: npm run release:p4:local -- --out <dir> [--force] [--skip-test] [--bench]
+const USAGE = `Usage: node --disable-warning=ExperimentalWarning apps/p4/scripts/release-local.ts --out <dir> [--force] [--skip-test] [--bench]
 
   --out <dir>   Where the release goes, outside the repository: tarballs/, install/ (an isolated npm install of
                 p4's tarball) and p4 (a link to the installed command)

@@ -67,7 +67,7 @@ cp "$unpacked/LICENSE" "$runtime/node/LICENSE"
 # bundle (smoke-app.sh).
 # Killed with what it started after 30 minutes (scripts/bounded): a build that hangs fails the payload.
 (cd "$root" && PATH="$unpacked/bin:$PATH" "$scripts/bounded" 1800 \
-	npm run release:p4:local -- --out "$release" --force --skip-test)
+	node --disable-warning=ExperimentalWarning apps/p4/scripts/release-local.ts --out "$release" --force --skip-test)
 mkdir "$runtime/p4"
 ditto "$release/install/node_modules" "$runtime/p4/node_modules"
 # npm's links to the packages' commands: nothing runs them, and a link would point outside what the manifest lists.

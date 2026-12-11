@@ -208,12 +208,14 @@ type WithParentToolCallId<E> = E extends {
 
 /** Session-specific events that extend the core AgentEvent */
 export type AgentSessionEvent =
-	| WithParentToolCallId<Exclude<AgentEvent, { type: "agent_end" }>>
+	| WithParentToolCallId<Exclude<AgentEvent, { type: "agent_end" | "message_end" }>>
 	| {
 			type: "agent_end";
 			messages: AgentMessage[];
 			willRetry: boolean;
 	  }
+	/** `entryId` is the session entry that persisted this message; present whenever it was persisted. */
+	| (Extract<AgentEvent, { type: "message_end" }> & { entryId?: string })
 	| { type: "agent_settled"; aborted: boolean }
 	| {
 			type: "queue_update";
@@ -1230,9 +1232,11 @@ export class AgentSession {
 			}
 		}
 
-		// Emit to extensions first, then notify public listeners.
+		// Emit to extensions first, then persist, then notify public listeners. Persisting
+		// before the public `message_end` lets listeners receive the entry id, which a host
+		// needs to edit, fork, or branch from a message that was just streamed.
 		await this._emitExtensionEvent(event);
-		this._emit(event.type === "agent_end" ? { ...event, willRetry: this._willRetryAfterAgentEnd(event) } : event);
+		let messageEntryId: string | undefined;
 
 		// Handle session persistence
 		if (event.type === "message_end") {
@@ -1255,7 +1259,10 @@ export class AgentSession {
 				// Regular LLM message - persist as SessionMessageEntry
 				entryId = this.sessionManager.appendMessage(event.message);
 			}
-			if (entryId) this._entryIdsByMessage.set(event.message, entryId);
+			if (entryId) {
+				this._entryIdsByMessage.set(event.message, entryId);
+				messageEntryId = entryId;
+			}
 			// Other message types (bashExecution, compactionSummary, branchSummary) are persisted elsewhere
 
 			if (event.message.role === "assistant") {
@@ -1277,6 +1284,14 @@ export class AgentSession {
 				}
 			}
 		}
+
+		this._emit(
+			event.type === "message_end"
+				? { ...event, entryId: messageEntryId }
+				: event.type === "agent_end"
+					? { ...event, willRetry: this._willRetryAfterAgentEnd(event) }
+					: event,
+		);
 
 		// A turn ends after its assistant message and every tool result has been appended,
 		// so this is the first point in the run where a context-only custom message can be

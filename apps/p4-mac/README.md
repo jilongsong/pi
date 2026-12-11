@@ -78,7 +78,7 @@ scripts/dmg.sh build/Pi.app  # build/dist/Pi.dmg from the signed app, at most 10
 It needs the checkout installed (at the root: `npm ci --ignore-scripts`, then `npm run hydrate:model-data`), Xcode,
 perl, the npm registry and nodejs.org (Node's archive, kept in `build/cache/`), and in `packages/env/bin/` the daemons
 of the pi-env release `scripts/pi-env-daemons.txt` pins (the version p4 depends on, every file by sha256), which
-`release:p4:local` requires and ships: `npm pack @earendil-works/pi-env@<version>`, then the tarball's `package/bin/`
+`apps/p4/scripts/release-local.ts` requires and ships: `npm pack @earendil-works/pi-env@<version>`, then the tarball's `package/bin/`
 into `packages/env/bin/`, each file mode 0755. `payload.sh` and `sign-app.sh` refuse any other daemon.
 
 Signed ad hoc by default. A release signature (ERNDL-1326) comes from two settings with Xcode's names, the Team ID and
@@ -102,7 +102,7 @@ The app carries its own Node and this commit's p4 (ERNDL-1375) in `Contents/Reso
 four scripts, one per step of CI's jobs (ERNDL-1089):
 
 - `scripts/payload.sh` builds the payload: Node v26.13.1, the official build checked against its pinned sha256
-  (`scripts/node.env`); the `node_modules` of `npm run release:p4:local`'s isolated install, built by that Node (p4, its
+  (`scripts/node.env`); the `node_modules` of `apps/p4/scripts/release-local.ts`'s isolated install, built by that Node (p4, its
   dependencies, esbuild, pi-env with every system's daemon); and `build.json`, which build this is.
 - `scripts/build-app.sh` makes the Release app without signing it and puts the payload in.
 - `scripts/sign-app.sh <app>` first checks the artifact against the checkout (no links, the bundle id of
