@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UiMessage } from "../../contract/events.ts";
 import { useStore } from "../store.ts";
 import { AssistantTurn } from "./AssistantTurn.tsx";
+import { TreeDialog } from "./TreeDialog.tsx";
 import { UserBubble } from "./UserBubble.tsx";
 
 type ToolResult = { text: string; isError: boolean; patch?: string };
@@ -60,6 +61,7 @@ export function Thread() {
 	const frame = useRef(0);
 	const following = useRef(false);
 	const [pinned, setPinned] = useState(true);
+	const [treeOpen, setTreeOpen] = useState(false);
 
 	const results = useMemo(() => collectResults(messages), [messages]);
 	const turns = useMemo(() => groupTurns(messages), [messages]);
@@ -141,6 +143,8 @@ export function Thread() {
 		follow();
 	};
 
+	const openBranch = useCallback(() => setTreeOpen(true), []);
+
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
 			<div
@@ -152,7 +156,9 @@ export function Thread() {
 					{turns.map((turn, index) => {
 						const first = turn.messages[0];
 						if (!first) return null;
-						if (first.role === "user") return <UserBubble key={turn.id} message={first} />;
+						if (first.role === "user") {
+							return <UserBubble key={turn.id} message={first} onOpenBranch={openBranch} />;
+						}
 						return (
 							<AssistantTurn
 								key={turn.id}
@@ -163,12 +169,14 @@ export function Thread() {
 								endedAt={Math.max(...turn.messages.map((message) => message.createdAt))}
 								streaming={isStreaming && turn.messages.some((message) => message.id === lastId)}
 								canRegenerate={index === turns.length - 1 && !isStreaming}
+								onOpenBranch={openBranch}
 							/>
 						);
 					})}
 				</div>
 			</div>
 
+			<TreeDialog open={treeOpen} onOpenChange={setTreeOpen} />
 			{pinned ? null : (
 				<button
 					type="button"

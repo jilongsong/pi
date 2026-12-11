@@ -2,7 +2,7 @@
 // light field, and every consecutive tool call collapsed into a single run.
 // Thinking never splits a run: it was the reason the same two headers repeated
 // between every step.
-import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, ListTree, RefreshCw } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import type { UiBlock, UiMessage } from "../../contract/events.ts";
 import { regenerate, sendPrompt } from "../api.ts";
@@ -94,6 +94,7 @@ type AssistantTurnProps = {
 	endedAt?: number;
 	streaming?: boolean;
 	canRegenerate?: boolean;
+	onOpenBranch: () => void;
 };
 
 function AssistantTurnView({
@@ -104,6 +105,7 @@ function AssistantTurnView({
 	endedAt,
 	streaming = false,
 	canRegenerate = false,
+	onOpenBranch,
 }: AssistantTurnProps) {
 	const blocks = messages.flatMap((message) => message.blocks);
 	const { thinking, segments } = buildTurn(blocks, results, tools);
@@ -187,6 +189,15 @@ function AssistantTurnView({
 							<RefreshCw className="size-3.5" />
 						</button>
 					) : null}
+					<button
+						type="button"
+						onClick={onOpenBranch}
+						aria-label="查看会话分支"
+						title="查看会话分支"
+						className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-selected-hover hover:text-foreground"
+					>
+						<ListTree className="size-3.5" />
+					</button>
 					{entryId ? (
 						<button
 							type="button"

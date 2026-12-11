@@ -3,23 +3,17 @@
 // border; the island itself is the surface, so a rule here would only add noise.
 import {
 	FolderClosed,
-	GitBranch,
-	Minimize2,
 	PanelLeftClose,
 	PanelLeftOpen,
 	PanelRightClose,
 	PanelRightOpen,
 	Plus,
 } from "lucide-react";
-import { useState } from "react";
 import type { SessionSummary } from "../../contract/api.ts";
-import { compactSession } from "../api.ts";
 import { baseName, firstUserText, truncate } from "../lib/session.ts";
 import { useSessionActions } from "../lib/useSessionActions.ts";
-import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
 import { SessionMenu } from "./SessionMenu.tsx";
-import { TreeDialog } from "./TreeDialog.tsx";
 
 const ICON_BUTTON =
 	"grid size-7 shrink-0 place-items-center rounded-[8px] text-muted-foreground " +
@@ -42,13 +36,8 @@ export function SessionBar({
 	const cwd = useStore((state) => state.cwd);
 	const sessions = useStore((state) => state.sessions);
 	const isStreaming = useStore((state) => state.isStreaming);
-	const compaction = useStore((state) => state.compaction);
 	const persisted = useStore((state) => state.persisted);
-	const loadCurrent = useStore((state) => state.loadCurrent);
-	const setError = useStore((state) => state.setError);
 	const { busy, create } = useSessionActions();
-	const [treeOpen, setTreeOpen] = useState(false);
-	const [compacting, setCompacting] = useState(false);
 
 	const title = truncate(sessionName?.trim() || firstUserText(messages) || "新会话", 32);
 	const summary: SessionSummary = sessions.find((session) => session.id === sessionId) ?? {
@@ -60,18 +49,6 @@ export function SessionBar({
 		updatedAt: Date.now(),
 		running: isStreaming,
 		persisted,
-	};
-
-	const compact = async (): Promise<void> => {
-		if (compacting || isStreaming) return;
-		setCompacting(true);
-		try {
-			loadCurrent(await compactSession(sessionId));
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
-		} finally {
-			setCompacting(false);
-		}
 	};
 
 	return (
@@ -104,26 +81,6 @@ export function SessionBar({
 			>
 				<Plus className="size-4" />
 			</button>
-			<button
-				type="button"
-				aria-label="会话分支"
-				title="会话分支"
-				onClick={() => setTreeOpen(true)}
-				className={ICON_BUTTON}
-			>
-				<GitBranch className="size-4" />
-			</button>
-			<button
-				type="button"
-				aria-label="压缩上下文"
-				title={isStreaming ? "停止当前回合后可以压缩" : "压缩上下文"}
-				disabled={isStreaming || compacting || compaction !== null || messages.length === 0}
-				onClick={() => void compact()}
-				className={ICON_BUTTON}
-			>
-				<Minimize2 className={cn("size-4", (compacting || compaction !== null) && "animate-pulse")} />
-			</button>
-
 			<div className="ml-auto flex min-w-0 items-center gap-1">
 				{cwd ? (
 					<span
@@ -145,7 +102,6 @@ export function SessionBar({
 					{panelOpen ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}
 				</button>
 			</div>
-			<TreeDialog open={treeOpen} onOpenChange={setTreeOpen} />
 		</header>
 	);
 }

@@ -56,11 +56,11 @@ src/
     components/
       Workspace.tsx       # 页面骨架：左侧导航 + 白色内容岛 + 右侧工作台
       Sidebar.tsx         # 导航：新建任务、能力库、自动化任务、系统设置（可折叠）
-      SessionBar.tsx      # 会话标题行：重命名/删除/导出、分支树、压缩
+      SessionBar.tsx      # 会话标题行：重命名/删除/导出、新建会话
       WorkbenchPanel.tsx  # 右侧宽面板：会话历史 / 产物 / 任务
-      Thread.tsx          # 按回合分组消息、回到最新
-      UserBubble.tsx      # 用户气泡 + 编辑重发 / 复制 / 分叉 / 从上下文排除
-      AssistantTurn.tsx   # Markdown、思考、工具组、错误、重新生成 / 分叉 / 复制
+      Thread.tsx          # 按回合分组消息、回到最新、每条消息的会话分支入口
+      UserBubble.tsx      # 用户气泡 + 编辑重发 / 复制 / 查看分支 / 分叉 / 从上下文排除
+      AssistantTurn.tsx   # Markdown、思考、工具组、错误、重新生成 / 查看分支 / 分叉 / 复制
       ToolRun.tsx         # 工具日志：一步一行、实时输出、diff
       Composer.tsx        # 输入条 + 底部功能区（模型/上下文/排队/停止/发送）、审批卡、队列与重试
       ContextMeter.tsx    # 功能区里的上下文用量：当前值、累计用量、估算口径

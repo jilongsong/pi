@@ -1,7 +1,7 @@
 // A user turn: the only glass bubble in the thread, right-aligned. Hovering it
 // exposes the operations that rewrite history: edit-and-resend, fork, copy, or
 // remove this message from model context without touching the branch.
-import { Copy, EyeOff, GitBranch, Pencil } from "lucide-react";
+import { Copy, EyeOff, GitBranch, ListTree, Pencil } from "lucide-react";
 import { useState } from "react";
 import type { UiMessage } from "../../contract/events.ts";
 import { editMessage, omitMessage, sendPrompt } from "../api.ts";
@@ -22,7 +22,7 @@ function textOf(message: UiMessage): string {
 	return message.blocks.map((block) => (block.type === "text" ? block.text : "")).join("");
 }
 
-export function UserBubble({ message }: { message: UiMessage }) {
+export function UserBubble({ message, onOpenBranch }: { message: UiMessage; onOpenBranch: () => void }) {
 	const text = textOf(message);
 	const sessionId = useStore((state) => state.sessionId);
 	const isStreaming = useStore((state) => state.isStreaming);
@@ -102,6 +102,17 @@ export function UserBubble({ message }: { message: UiMessage }) {
 						onClick={() => void copy()}
 					>
 						<Copy className="size-3.5" />
+					</Button>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						className="size-6 rounded-md text-muted-foreground"
+						aria-label="查看会话分支"
+						title="查看会话分支"
+						onClick={onOpenBranch}
+					>
+						<ListTree className="size-3.5" />
 					</Button>
 					<Button
 						type="button"
