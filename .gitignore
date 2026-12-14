@@ -47,3 +47,10 @@ plans/
 collect.sh
 packages/agent/docs/extensions/pi-server-artifact/index.md
 apps/milo-desktop/vendor/
+
+# Local output artifacts (agent outputs)
+outputs/
+
+# Local agent runtime & toolchain (not shared)
+.siact/
+.tools/
