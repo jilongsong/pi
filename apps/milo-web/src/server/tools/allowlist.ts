@@ -31,6 +31,11 @@ export const MILO_BUILTIN_TOOLS = [
 	// The discovery entry point itself.
 	"tool_search",
 
+	// pi-web-access registers `web_search`/`web_fetch` inactive and turns them on when
+	// `web_enable` runs. Declaring the loader — and only the loader — keeps the four
+	// web tools out of every request until the model asks for them.
+	"web_enable",
+
 	// Handing a document to the page: the whole point of writing a report.
 	"preview_file",
 

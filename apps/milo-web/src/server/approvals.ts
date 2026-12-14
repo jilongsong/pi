@@ -28,6 +28,9 @@ const READ_ONLY_TOOLS = new Set([
 	"web_search",
 	"web_fetch",
 	"fetch",
+	// pi-web-access: reading results back and checking a claim are reads too.
+	"get_search_content",
+	"source_check",
 	"tool_search",
 	// Browser reads stay behind the panel's own AI-read switch; they do not need a
 	// second confirmation. Navigating, clicking, typing and evaluating still ask.
