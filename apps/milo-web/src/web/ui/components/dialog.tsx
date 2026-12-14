@@ -53,7 +53,7 @@ function DialogContent({
 					{showClose ? (
 						<DialogPrimitive.Close className="absolute right-4 top-4 grid size-7 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/40">
 							<X className="size-4" />
-							<span className="sr-only">鍏抽棴</span>
+							<span className="sr-only">关闭</span>
 						</DialogPrimitive.Close>
 					) : null}
 				</div>

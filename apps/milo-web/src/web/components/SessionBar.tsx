@@ -3,7 +3,7 @@
 // toggle (and settings while the rail is hidden). No bottom border; the island
 // itself is the surface, so a rule here would only add noise.
 import { BrowserToggleButton } from "agent-browser/ui";
-import { PanelLeft, PanelLeftClose, Plus, Settings } from "lucide-react";
+import { ChevronLeft, PanelLeft, PanelLeftClose, Plus, Settings } from "lucide-react";
 import type { SessionSummary } from "../../contract/api.ts";
 import { firstUserText, truncate } from "../lib/session.ts";
 import { useSessionActions } from "../lib/useSessionActions.ts";
@@ -19,12 +19,15 @@ export function SessionBar({
 	onToggleRail,
 	onOpenSettings,
 	title: override,
+	onBack,
 }: {
 	railOpen: boolean;
 	onToggleRail: () => void;
 	onOpenSettings: () => void;
 	/** Replaces the session title while a non-conversation view owns the island. */
 	title?: string;
+	/** Leaves that view; without it there is no way back but the rail. */
+	onBack?: () => void;
 }) {
 	const messages = useStore((state) => state.messages);
 	const sessionName = useStore((state) => state.sessionName);
@@ -41,6 +44,7 @@ export function SessionBar({
 		id: sessionId,
 		title,
 		cwd,
+		projectPath: cwd,
 		messageCount: messages.filter((message) => message.role !== "toolResult").length,
 		createdAt: Date.now(),
 		updatedAt: Date.now(),
@@ -85,7 +89,18 @@ export function SessionBar({
 				</button>
 			)}
 
-			<div className="ml-1.5 flex min-w-0 items-baseline">
+			<div className="ml-1.5 flex min-w-0 items-center gap-1">
+				{onBack ? (
+					<button
+						type="button"
+						aria-label="返回对话"
+						title="返回对话"
+						onClick={onBack}
+						className={ICON_BUTTON}
+					>
+						<ChevronLeft className="size-4" />
+					</button>
+				) : null}
 				<h1 className="min-w-0 truncate text-[13px] font-semibold leading-5 tracking-[-0.01em]">{title}</h1>
 			</div>
 

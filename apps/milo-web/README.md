@@ -26,8 +26,20 @@ Vite 8 有项目级启动锁。若看到 `Found another Vite dev process for thi
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `MILO_WEB_PORT` | `8787` | 后端端口 |
-| `MILO_WEB_CWD` | `process.cwd()` | agent 的工作目录，工具的相对路径基准 |
+| `MILO_WEB_CWD` | `process.cwd()` | 首次启动时写入默认工作空间；之后以工作空间设置里的默认值为准 |
 | `MILO_WEB_WEB_ROOT` | 未设置 | 设置后由同一端口托管该目录的静态构建产物（桌面端用，见 `apps/milo-desktop`） |
+
+## 工作空间
+
+侧栏按目录分组列出所有工作空间。注册表在 `~/.milo/agent/milo-web/projects.json`，保存项目列表、默认目录和上次打开的会话；会话文件本身仍在内核的 `~/.milo/agent/sessions/<encoded-cwd>/`，不会因为添加或移除项目而移动。
+
+- 新会话默认创建在「默认工作空间」；每个项目标题右侧的 `+` 直接在该项目新建，不改变默认值。
+- 「新建任务」在未指定项目时使用默认工作空间。
+- 首次启动（注册表不存在）用 `MILO_WEB_CWD` 播种；已有注册表时忽略该变量。
+- 侧栏只读已注册项目的会话。磁盘上其他目录的会话不会丢：设置页的「未加入的目录」会列出它们，一次点击即可加入。
+- 移除项目只把它从侧栏隐藏；目录和会话文件保留，再次添加同一路径就恢复。至少要保留一个工作空间。
+- 打开会话会把它所属的项目标记为最近使用；重启后侧栏恢复上次打开的会话，而不是新建空会话。
+- 路径比较在 Windows 上不区分大小写，`D:\work` 与 `D:/work` 是同一个项目。
 
 ## 凭据与信任
 
@@ -94,6 +106,7 @@ src/
   server/
     main.ts        # Hono 路由 + 两条 SSE（会话流、全局会话列表流）
     session-host.ts # 每会话一个 runtime：快照、事件投影、生命周期、模型/工具/信任
+    projects.ts     # 工作空间注册表：默认目录、上次会话、未注册目录扫描
     model-settings.ts # models.json 读写、模型合并视图、提供方模型拉取
     approvals.ts   # tool_call 钩子 → 页面审批 → block/allow 策略
     project.ts     # AgentSessionEvent → UiEvent（含消息 id 与 entryId）
@@ -111,9 +124,13 @@ src/
     lib/browser-context.ts # 随 prompt 发送的标签元信息（面板打开时）
     components/
       Workspace.tsx       # 页面骨架：左侧会话栏 + 白色内容岛（岛内是对话列 + 通高功能区）
-      Sidebar.tsx         # 会话栏：新建任务、自动化任务、能力库、历史会话、工作区、系统设置（可收起）
+      Sidebar.tsx         # 会话栏：新建任务、按项目分组的会话、搜索、系统设置（可收起）
       SessionBar.tsx      # 工具栏：新建会话、侧栏开关、标题与操作、浏览器开关、功能区开关
       SidePanel.tsx       # 右侧功能区：通高空白面板，左缘拖拽调宽（双击复位），可收起；浏览器打开时让位
+      ProjectGroup.tsx    # 侧栏的一个项目分组：折叠、计数、运行标记、组内新建
+      ProjectMenu.tsx     # 项目操作：重命名、置顶、设默认、移除
+      AddProjectDialog.tsx # 添加工作空间：路径、名称、设为默认、最近目录建议
+      WorkspaceSettings.tsx # 设置页的工作空间：默认目录、项目列表、未加入目录
       Thread.tsx          # 按回合分组消息、贴底跟随、回到最新、每条消息的会话分支入口
       UserBubble.tsx      # 用户消息 + 编辑重发 / 复制 / 查看分支 / 分叉 / 从上下文排除
       AssistantTurn.tsx   # Markdown、思考（流式时微光）、流式光标、工具组、错误、重生成 / 分支 / 复制
@@ -127,7 +144,6 @@ src/
       TreeDialog.tsx      # 会话分支树：切换分支、可选的离开分支摘要
       TrustBanner.tsx     # 项目信任提示
       SessionMenu.tsx     # 会话行操作：重命名、导出、删除
-      WorkspaceSection.tsx # 会话栏底部的工作目录：就地编辑、常用目录
       Bot.tsx             # 角色：戴耳机是品牌标记，不戴耳机用于对话状态（待命 / 思考）
     mock/
       fixture.ts          # 固定会话，用来离线看布局
@@ -142,8 +158,13 @@ src/
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/sessions` | `{ sessions[], currentId }`：当前 cwd 的历史会话，按更新时间倒序；运行中的会话即使尚未落盘也在列表里 |
-| POST | `/api/v1/sessions` | 新建会话，返回快照 |
+| GET | `/api/v1/sessions` | `{ sessions[], currentId }`：所有已注册项目的会话，按更新时间倒序；每行带 `projectPath`；运行中的会话即使尚未落盘也在列表里 |
+| POST | `/api/v1/sessions` | `{ projectPath? }`：在指定项目（省略则默认工作空间）新建会话，返回快照 |
+| GET | `/api/v1/projects` | `{ projects[], unregistered[], defaultPath }`：注册表、默认目录，以及磁盘上未加入的目录 |
+| POST | `/api/v1/projects` | `{ path, name?, makeDefault? }`：添加目录，返回整个注册表 |
+| PATCH | `/api/v1/projects` | `{ path, name?, pinned?, makeDefault? }`：重命名、置顶、设为默认 |
+| DELETE | `/api/v1/projects` | `{ path }`：只从侧栏移除，保留会话文件；最后一个工作空间不可移除 |
+| GET | `/api/v1/workspace` | `{ cwd, defaultPath }`：兼容旧客户端的默认目录查询 |
 | GET | `/api/v1/sessions/:id` | 完整快照（消息、工具、队列、重试、压缩、审批、用量、信任状态） |
 | POST | `/api/v1/sessions/:id/open` | 确保该会话的 runtime 已加载；不会中止其他会话的运行 |
 | DELETE | `/api/v1/sessions/:id` | 中止并销毁 runtime，把会话文件移到回收站（没有 `trash` 时移到 `.trash/`） |

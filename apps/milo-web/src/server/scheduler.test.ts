@@ -28,14 +28,17 @@ type Finish = (status: AutomationRunStatus) => void;
 class FakeRunner {
 	runs: Array<{ automationId: string; scheduledAt: number }> = [];
 	stopped: string[] = [];
-	#pending = new Map<string, Finish>();
+	/** FIFO per automation: `overlap: replace` can hold two runs for one id. */
+	#pending = new Map<string, Finish[]>();
 
 	running(automationId: string): boolean {
-		return this.#pending.has(automationId);
+		return (this.#pending.get(automationId)?.length ?? 0) > 0;
 	}
 
 	activeCount(): number {
-		return this.#pending.size;
+		let active = 0;
+		for (const queue of this.#pending.values()) active += queue.length;
+		return active;
 	}
 
 	stop(automationId: string): void {
@@ -50,8 +53,7 @@ class FakeRunner {
 	): Promise<AutomationRun> {
 		this.runs.push({ automationId: automation.id, scheduledAt });
 		return new Promise((resolve) => {
-			this.#pending.set(automation.id, (status) => {
-				this.#pending.delete(automation.id);
+			const finish = (status: AutomationRunStatus): void => {
 				const run: AutomationRun = {
 					id: `run-${automation.id}-${scheduledAt}`,
 					automationId: automation.id,
@@ -63,12 +65,19 @@ class FakeRunner {
 				};
 				onRun?.(run);
 				resolve(run);
-			});
+			};
+			const queue = this.#pending.get(automation.id) ?? [];
+			queue.push(finish);
+			this.#pending.set(automation.id, queue);
 		});
 	}
 
+	/** Finish the oldest run of this automation, the way a real run settles. */
 	finish(automationId: string, status: AutomationRunStatus): void {
-		this.#pending.get(automationId)?.(status);
+		const queue = this.#pending.get(automationId);
+		const next = queue?.shift();
+		if (queue && queue.length === 0) this.#pending.delete(automationId);
+		next?.(status);
 	}
 
 	asRunner(): AutomationRunner {
@@ -290,5 +299,91 @@ describe("failure pause", () => {
 		runner.finish("a1", "ok");
 		await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(store.list()[0]?.consecutiveFailures, 0);
+	});
+});
+
+describe("concurrency", () => {
+	it("runs two background runs at once and queues the third", () => {
+		const { runner, scheduler } = setup([automation({ id: "a1" }), automation({ id: "a2" }), automation({ id: "a3" })]);
+		scheduler.tick();
+		assert.deepEqual(
+			runner.runs.map((entry) => entry.automationId),
+			["a1", "a2"],
+		);
+		assert.equal(scheduler.status().running, 2);
+		assert.equal(scheduler.status().queued, 1);
+	});
+
+	it("starts a queued run as soon as a slot frees", async () => {
+		const { runner, scheduler } = setup([automation({ id: "a1" }), automation({ id: "a2" }), automation({ id: "a3" })]);
+		scheduler.tick();
+		runner.finish("a1", "ok");
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(
+			runner.runs.map((entry) => entry.automationId),
+			["a1", "a2", "a3"],
+		);
+		assert.equal(scheduler.status().queued, 0);
+	});
+
+	it("replaces an older wait instead of queueing twice", () => {
+		const { store, scheduler } = setup([automation({ id: "a1" }), automation({ id: "a2" }), automation({ id: "a3" })]);
+		scheduler.tick();
+		setDue(store, "a3");
+		scheduler.tick();
+		assert.equal(scheduler.status().queued, 1);
+		setDue(store, "a3");
+		scheduler.tick();
+		assert.equal(scheduler.status().queued, 1);
+	});
+});
+
+describe("late timers", () => {
+	it("runs an occurrence the process was alive for, even with catch-up off", () => {
+		const before = clockTime;
+		try {
+			const { runner, scheduler } = setup([automation({ catchUp: "none" })]);
+			// The timer fired three seconds late; the run is not a missed window.
+			clockTime += 3000;
+			scheduler.tick();
+			assert.equal(runner.runs.length, 1);
+		} finally {
+			clockTime = before;
+		}
+	});
+
+	it("skips an occurrence from before the process started when catch-up is off", () => {
+		const { store, runner, scheduler } = setup([automation({ catchUp: "none", nextRunAt: clockTime - 5000 })]);
+		scheduler.tick();
+		assert.equal(runner.runs.length, 0);
+		assert.equal(lastRun(store, "a1")?.reason, "missed");
+	});
+});
+
+describe("replacement", () => {
+	it("keeps the newer run when a replaced run finishes late", async () => {
+		const { store, runner, scheduler } = setup([automation({ overlap: "replace" })]);
+		scheduler.tick();
+		setDue(store, "a1");
+		scheduler.tick();
+		assert.equal(runner.activeCount(), 2);
+		runner.finish("a1", "aborted");
+		await new Promise((resolve) => setImmediate(resolve));
+		runner.finish("a1", "ok");
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(store.list()[0]?.lastRun?.status, "ok");
+		assert.equal(store.list()[0]?.consecutiveFailures, 0);
+	});
+
+	it("does not pause after three user stops", async () => {
+		const { store, runner, scheduler } = setup([automation()]);
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			setDue(store, "a1");
+			scheduler.tick();
+			runner.finish("a1", "aborted");
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		assert.equal(store.list()[0]?.pausedReason, undefined);
+		assert.equal(store.list()[0]?.enabled, true);
 	});
 });

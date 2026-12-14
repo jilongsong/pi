@@ -1,10 +1,11 @@
-// System settings shell: navigation plus the appearance page. The model page
-// is its own component because it owns provider/model configuration state.
-import { Check, Monitor, Moon, Palette, Server, Sun, X } from "lucide-react";
+// System settings shell: navigation plus the appearance page. The model and
+// workspace pages are their own components because they own server state.
+import { Check, FolderClosed, Monitor, Moon, Palette, Server, Sun, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { applyTheme, readTheme, type Theme } from "../lib/theme.ts";
 import { cn } from "../lib/utils.ts";
 import { ModelSettings } from "./ModelSettings.tsx";
+import { WorkspaceSettings } from "./WorkspaceSettings.tsx";
 import {
 	Dialog,
 	DialogClose,
@@ -13,7 +14,7 @@ import {
 	DialogTitle,
 } from "../ui/components/dialog.tsx";
 
-type Tab = "theme" | "models";
+type Tab = "theme" | "models" | "workspace";
 
 const THEMES: Array<{ id: Theme; label: string; description: string; icon: typeof Sun }> = [
 	{ id: "system", label: "跟随系统", description: "随 macOS 外观自动切换", icon: Monitor },
@@ -63,11 +64,13 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 		setTheme(next);
 	};
 
-	const title = tab === "theme" ? "主题" : "模型";
+	const title = tab === "theme" ? "主题" : tab === "models" ? "模型" : "工作空间";
 	const description =
 		tab === "theme"
 			? "选择界面外观，立即生效并保存在本机。"
-			: "配置提供方、模型名称与上下文限制；模型列表可从提供方拉取。";
+			: tab === "models"
+				? "配置提供方、模型名称与上下文限制；模型列表可从提供方拉取。"
+				: "设置新会话的默认目录，并管理侧栏里出现的项目。";
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -77,7 +80,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 						<div className="px-2 pb-4 pt-1">
 							<DialogTitle className="text-[15px] font-semibold tracking-tight">系统设置</DialogTitle>
 							<DialogDescription className="text-[11px] leading-4 text-muted-foreground">
-								外观与模型
+								外观、模型与工作空间
 							</DialogDescription>
 						</div>
 						<nav className="flex gap-1 sm:flex-col">
@@ -107,6 +110,19 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 								<Server className="size-4" />
 								<span className="flex-1 text-left">模型</span>
 							</button>
+							<button
+								type="button"
+								onClick={() => setTab("workspace")}
+								className={cn(
+									"flex h-9 items-center gap-2 rounded-[9px] px-2.5 text-[12.5px] transition-colors",
+									tab === "workspace"
+										? "bg-white text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-white/[0.12]"
+										: "text-muted-foreground hover:bg-white/60 hover:text-foreground dark:hover:bg-white/[0.06]",
+								)}
+							>
+								<FolderClosed className="size-4" />
+								<span className="flex-1 text-left">工作空间</span>
+							</button>
 						</nav>
 						<div className="mt-auto hidden px-2 pt-4 text-[10px] leading-4 text-muted-foreground/60 sm:block">
 							Milo · 本机设置
@@ -131,7 +147,9 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 						</div>
 
 						<div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
-							{tab === "theme" ? (
+							{tab === "workspace" ? (
+								<WorkspaceSettings />
+							) : tab === "theme" ? (
 								<div className="space-y-3">
 									<div className="grid gap-2 sm:grid-cols-3">
 										{THEMES.map(({ id, label, description, icon: Icon }) => {

@@ -5,9 +5,12 @@ import { create } from "zustand";
 import type {
 	ModelsResponse,
 	ModelSummary,
+	Project,
+	ProjectsResponse,
 	ProviderStatus,
 	SessionSnapshot,
 	SessionSummary,
+	UnregisteredProject,
 	Usage,
 } from "../contract/api.ts";
 import type {
@@ -46,6 +49,12 @@ type State = {
 	providers: ProviderStatus[];
 	/** Sidebar rows: hosted and saved sessions, newest first. */
 	sessions: SessionSummary[];
+	/** Registered directories, in the order the rail renders them. */
+	projects: Project[];
+	/** Directories found on disk but not added to the rail yet. */
+	unregistered: UnregisteredProject[];
+	/** Where a new session goes when no project is named. */
+	defaultPath: string | null;
 	sessionId: string;
 	sessionName: string | undefined;
 	thinkingLevel: string;
@@ -62,6 +71,12 @@ type State = {
 	error: string | null;
 	/** Bumped by the global stream whenever an automation or its runs changed. */
 	automationVersion: number;
+	/**
+	 * What the island shows. It lives here rather than in `Workspace` because the
+	 * rail and the session bar can both leave the automations view, and a local
+	 * state would leave the page stuck on it.
+	 */
+	view: "thread" | "automations";
 	/** Composer text. Lives here so the empty state can prefill it. */
 	draft: string;
 	/** While streaming, whether the next send steers the run or waits for it. */
@@ -76,7 +91,9 @@ type State = {
 	setConnection(state: State["connection"]): void;
 	setModels(response: ModelsResponse): void;
 	setSessions(sessions: SessionSummary[]): void;
+	setProjects(response: ProjectsResponse): void;
 	setCurrentId(id: string): void;
+	setView(view: State["view"]): void;
 	setCurrentModel(model: ModelSummary): void;
 	bumpAutomations(): void;
 };
@@ -113,6 +130,9 @@ export const useStore = create<State>((set, get) => ({
 	models: [],
 	providers: [],
 	sessions: [],
+	projects: [],
+	unregistered: [],
+	defaultPath: null,
 	sessionId: "",
 	sessionName: undefined,
 	thinkingLevel: "off",
@@ -126,6 +146,7 @@ export const useStore = create<State>((set, get) => ({
 	connection: "connecting",
 	error: null,
 	automationVersion: 0,
+	view: "thread",
 	draft: "",
 	steerMode: false,
 
@@ -204,8 +225,20 @@ export const useStore = create<State>((set, get) => ({
 		set({ sessions });
 	},
 
+	setProjects(response) {
+		set({
+			projects: response.projects,
+			unregistered: response.unregistered,
+			defaultPath: response.defaultPath,
+		});
+	},
+
 	setCurrentId(id) {
 		set({ sessionId: id });
+	},
+
+	setView(view) {
+		set({ view });
 	},
 
 	setCurrentModel(model) {

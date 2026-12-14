@@ -1,6 +1,8 @@
-// Run history for one automation: status, cost, the structured conclusion, and a
-// way back into the session that produced it.
-import { ArrowUpRight } from "lucide-react";
+// Run history for one automation: what happened, what it cost, and the way back
+// into the session that produced it. Rows stay one line until clicked, because
+// the conclusion matters only when the user asks for it.
+import { ArrowUpRight, ChevronDown } from "lucide-react";
+import { useState } from "react";
 import type { Automation, AutomationRun } from "../../contract/automations.ts";
 import { describeNext } from "../lib/plan.ts";
 import { cn } from "../lib/utils.ts";
@@ -28,7 +30,105 @@ function duration(run: AutomationRun): string {
 	if (run.finishedAt === undefined) return "";
 	const seconds = Math.max(0, Math.round((run.finishedAt - run.startedAt) / 1000));
 	if (seconds < 60) return `${seconds} 秒`;
-	return `${Math.round(seconds / 60)} 分钟`;
+	const minutes = Math.round(seconds / 60);
+	return minutes < 60 ? `${minutes} 分钟` : `${Math.round(minutes / 60)} 小时`;
+}
+
+/**
+ * The row's single line. A conclusion when the run reached one, otherwise why it
+ * did not: "已停止" alone says less than "这次运行被停止".
+ */
+function headline(run: AutomationRun): string {
+	if (run.status === "ok" || run.status === "attention") {
+		return run.report?.title ?? STATUS_STYLE[run.status].label;
+	}
+	return run.detail ?? run.report?.title ?? STATUS_STYLE[run.status].label;
+}
+
+function planZone(automation: Automation): string {
+	return automation.schedule.kind === "cron"
+		? automation.schedule.timeZone
+		: Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function RunRow({ run, onOpenSession }: { run: AutomationRun; onOpenSession: (sessionId: string) => void }) {
+	const [open, setOpen] = useState(false);
+	const style = STATUS_STYLE[run.status];
+	const summary = run.report?.summary;
+
+	return (
+		<li className="rounded-[9px] transition-colors hover:bg-selected-hover">
+			<div className="flex items-center gap-1 pr-1">
+				<button
+					type="button"
+					onClick={() => setOpen((value) => !value)}
+					aria-expanded={open}
+					className="flex min-w-0 flex-1 items-center gap-2 rounded-[9px] px-2 py-1.5 text-left"
+				>
+					<span className={cn("size-1.5 shrink-0 rounded-full", style.dot)} />
+					<span className="shrink-0 text-[11px] leading-4 tabular-nums text-muted-foreground/55">
+						{clock(run.startedAt)}
+					</span>
+					<span className="min-w-0 flex-1 truncate text-[12.5px] leading-5">{headline(run)}</span>
+					{run.cost === undefined ? null : (
+						<span className="shrink-0 text-[10.5px] leading-4 tabular-nums text-muted-foreground/40">
+							${run.cost.toFixed(3)}
+						</span>
+					)}
+					<span className="w-[42px] shrink-0 text-right text-[10.5px] leading-4 text-muted-foreground/40">
+						{duration(run)}
+					</span>
+					<ChevronDown
+						className={cn(
+							"size-3 shrink-0 text-muted-foreground/35 transition-transform duration-200",
+							open && "rotate-180",
+						)}
+					/>
+				</button>
+				{run.sessionId ? (
+					<button
+						type="button"
+						aria-label="打开这次运行的会话"
+						title="打开会话"
+						onClick={() => {
+							const sessionId = run.sessionId;
+							if (sessionId) onOpenSession(sessionId);
+						}}
+						className="grid size-6 shrink-0 place-items-center rounded-[6px] text-muted-foreground/50 transition-colors hover:bg-secondary hover:text-foreground"
+					>
+						<ArrowUpRight className="size-3.5" />
+					</button>
+				) : (
+					<span className="size-6 shrink-0" />
+				)}
+			</div>
+
+			{open ? (
+				<div className="px-2 pb-2 pl-[18px]">
+					<div className="flex items-center gap-1.5 pb-1">
+						<span className="text-[11px] font-medium text-foreground/70">{style.label}</span>
+						{run.reason ? <span className="text-[11px] text-muted-foreground/50">{run.reason}</span> : null}
+					</div>
+					{summary ? <p className="text-[12px] leading-5 text-muted-foreground/80">{summary}</p> : null}
+					{run.report?.items && run.report.items.length > 0 ? (
+						<ul className="mt-1.5 flex flex-col gap-1">
+							{run.report.items.map((item) => (
+								<li key={item} className="flex gap-1.5 text-[12px] leading-5 text-foreground/75">
+									<span className="text-muted-foreground/40">·</span>
+									<span className="min-w-0 flex-1">{item}</span>
+								</li>
+							))}
+						</ul>
+					) : null}
+					{run.report?.nextRunHint ? (
+						<p className="mt-1.5 text-[11.5px] leading-5 text-muted-foreground/60">
+							下次建议：{run.report.nextRunHint}
+						</p>
+					) : null}
+				</div>
+			) : null}
+		</li>
+	);
 }
 
 export function AutomationRuns({
@@ -43,82 +143,27 @@ export function AutomationRuns({
 	return (
 		<section className="mt-7 border-t border-border/60 pt-4">
 			<div className="mb-2 flex items-baseline justify-between">
-				<h3 className="text-[12px] font-medium uppercase tracking-[0.08em] text-muted-foreground/70">
+				<h3 className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-muted-foreground/70">
 					运行记录
 				</h3>
-				<span className="text-[11px] text-muted-foreground/50">
+				<span className="text-[11px] text-muted-foreground/45">
 					{automation.nextRunAt === null
 						? "没有下一次运行"
 						: `下次 ${describeNext(automation.nextRunAt, planZone(automation))}`}
 				</span>
 			</div>
+
 			{runs.length === 0 ? (
-				<p className="rounded-[10px] bg-secondary/25 px-3 py-4 text-center text-[12px] text-muted-foreground/70">
+				<p className="rounded-[10px] bg-secondary/25 px-3 py-4 text-center text-[12px] text-muted-foreground/60">
 					还没有运行过。点「运行一次」可以先看结果。
 				</p>
 			) : (
-				<ul className="space-y-1">
-					{runs.map((run) => {
-						const style = STATUS_STYLE[run.status];
-						return (
-							<li key={run.id} className="rounded-[10px] px-2 py-2 transition-colors hover:bg-secondary/30">
-								<div className="flex items-center gap-2">
-									<span className={cn("size-1.5 shrink-0 rounded-full", style.dot)} />
-									<span className="text-[12px] tabular-nums text-muted-foreground/70">
-										{clock(run.startedAt)}
-									</span>
-									<span className="text-[12px] font-medium">{style.label}</span>
-									{run.cost !== undefined ? (
-										<span className="text-[11px] tabular-nums text-muted-foreground/50">
-											${run.cost.toFixed(3)}
-										</span>
-									) : null}
-									<span className="text-[11px] text-muted-foreground/40">{duration(run)}</span>
-									<div className="flex-1" />
-									{run.sessionId ? (
-										<button
-											type="button"
-											onClick={() => {
-												if (run.sessionId) onOpenSession(run.sessionId);
-											}}
-											className="inline-flex items-center gap-0.5 rounded-[6px] px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-										>
-											打开会话
-											<ArrowUpRight className="size-3" />
-										</button>
-									) : null}
-								</div>
-								<div className="mt-0.5 pl-3.5">
-									<span className="text-[12.5px] leading-5">{run.report?.title ?? run.detail ?? ""}</span>
-									{run.report?.summary ? (
-										<p className="mt-0.5 line-clamp-2 text-[11.5px] leading-5 text-muted-foreground/80">
-											{run.report.summary}
-										</p>
-									) : null}
-									{run.report?.items && run.report.items.length > 0 ? (
-										<ul className="mt-1 space-y-0.5">
-											{run.report.items.map((item) => (
-												<li
-													key={item}
-													className="text-[11.5px] leading-5 text-muted-foreground/70 before:mr-1.5 before:content-['·']"
-												>
-													{item}
-												</li>
-											))}
-										</ul>
-									) : null}
-								</div>
-							</li>
-						);
-					})}
+				<ul className="flex flex-col gap-0.5">
+					{runs.map((run) => (
+						<RunRow key={run.id} run={run} onOpenSession={onOpenSession} />
+					))}
 				</ul>
 			)}
 		</section>
 	);
-}
-
-function planZone(automation: Automation): string {
-	return automation.schedule.kind === "cron"
-		? automation.schedule.timeZone
-		: Intl.DateTimeFormat().resolvedOptions().timeZone;
 }

@@ -7,9 +7,8 @@
 // its events into a snapshot-able view state, and owns the approval broker.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
 	type AgentSession,
 	type AgentSessionEvent,
@@ -33,6 +32,7 @@ import type {
 	ModelProviderPatch,
 	ModelSettingsResponse,
 	RemoteModel,
+	ProjectsResponse,
 	SessionSnapshot,
 	SessionSummary,
 	SessionsResponse,
@@ -61,6 +61,7 @@ import {
 	writeModelsJson,
 } from "./model-settings.ts";
 import { EventProjector, firstUserText, toUiMessage } from "./project.ts";
+import { ProjectsStore, discoverSessionDirectories, pathKey } from "./projects.ts";
 import { applyBuiltinTools } from "./tools/allowlist.ts";
 import { createHostExtensions } from "./tools/index.ts";
 import { BrowserContextStore } from "./tools/browser-context.ts";
@@ -88,6 +89,8 @@ const MAX_TOOL_OUTPUT = 12_000;
 const MAX_TOOL_ROWS = 500;
 const MAX_TREE_TEXT = 140;
 const IDLE_SESSION_TTL_MS = 30 * 60_000;
+/** A short TTL keeps the sidebar fresh without re-reading every project on each event. */
+const INDEX_TTL_MS = 5_000;
 const SWEEP_INTERVAL_MS = 60_000;
 /** Each runtime holds an extension runner and possibly MCP connections; keep a ceiling. */
 const MAX_ACTIVE_SESSIONS = 12;
@@ -408,7 +411,8 @@ export class HostedSession {
 		};
 	}
 
-	summary(): SessionSummary {
+	/** The sidebar row without its project path: only the host knows the registry. */
+	summary(): Omit<SessionSummary, "projectPath"> {
 		const header = this.#session.sessionManager.getHeader();
 		const modified = recordedTime(header?.timestamp) ?? Date.now();
 		return {
@@ -460,6 +464,7 @@ export class HostedSession {
 		this.#emitUsage();
 		// The active branch may be shorter or have a different first message now;
 		// the sidebar row must follow it.
+		this.host.invalidateSessions();
 		this.host.broadcastGlobal({ kind: "sessions_changed" });
 	}
 
@@ -673,7 +678,7 @@ export interface SessionHostOptions {
 }
 
 export class SessionHost {
-	#cwd = "";
+	#projects!: ProjectsStore;
 	#sessions = new Map<string, HostedSession>();
 	#extensionProviders: readonly HostExtensionProvider[];
 	/** In-flight runtime creation by session id; concurrent opens must not build two. */
@@ -683,6 +688,11 @@ export class SessionHost {
 	#listeners = new Set<(event: HostEvent) => void>();
 	#currentId: string | null = null;
 	#trust: ProjectTrustStore | null = null;
+	/** Session files of every registered project, rebuilt on a short TTL. */
+	#index: { at: number; entries: Map<string, SessionInfo> } | null = null;
+	#indexing: Promise<void> | null = null;
+	/** Bumped on every invalidation so an older scan cannot install its result. */
+	#indexVersion = 0;
 	/** Run metadata waiting for the session's extensions to be built, keyed by session id. */
 	#runContexts = new Map<string, AutomationRunContext>();
 	#sweep: ReturnType<typeof setInterval> | null = null;
@@ -692,40 +702,27 @@ export class SessionHost {
 		this.#extensionProviders = options.extensionProviders ?? [];
 	}
 
+	/** Load the project registry; the page creates or reopens a session after its first list. */
 	async init(cwd: string): Promise<void> {
-		this.#cwd = cwd;
+		this.#projects = new ProjectsStore();
+		this.#projects.load(cwd);
 		this.#trust = new ProjectTrustStore(getAgentDir());
-		await this.create();
 		this.#sweep = setInterval(() => void this.#sweepIdle(), SWEEP_INTERVAL_MS);
 		this.#sweep.unref?.();
 	}
 
+	/** New sessions without an explicit project land here. */
 	get cwd(): string {
-		return this.#cwd;
+		return this.#projects.defaultPath ?? this.#projects.list()[0]?.path ?? process.cwd();
 	}
 
-	/**
-	 * Point the host at a different workspace: validate the path, drop the empty
-	 * session it replaces, create a fresh session under the new cwd, and make it
-	 * current. Sessions that already hold messages stay alive — the page can keep
-	 * looking at them; only the default cwd for new sessions changes.
-	 */
-	async switchCwd(cwd: string): Promise<HostedSession> {
-		const resolved = resolve(cwd);
-		let stats;
-		try {
-			stats = await stat(resolved);
-		} catch {
-			throw new Error(`工作区不存在：${resolved}`);
-		}
-		if (!stats.isDirectory()) throw new Error(`工作区不是目录：${resolved}`);
-		if (resolved === this.#cwd) return this.#current();
-		const previousId = this.#currentId;
-		this.#cwd = resolved;
-		const hosted = await this.create();
-		await this.#dropEmpty(previousId, hosted.id);
-		this.broadcastGlobal({ kind: "sessions_changed" });
-		return hosted;
+	get defaultPath(): string | null {
+		return this.#projects.defaultPath;
+	}
+
+	/** The session the page opened last; survives a server restart. */
+	get lastSessionId(): string | null {
+		return this.#projects.lastSessionId;
 	}
 
 	get currentId(): string | null {
@@ -755,48 +752,130 @@ export class SessionHost {
 		}
 	}
 
+	/** Every session of every registered project, newest first. */
 	async list(): Promise<SessionsResponse> {
+		await this.#refreshIndex();
 		const current = this.#currentId ? this.#sessions.get(this.#currentId) : undefined;
-		const infos = await SessionManager.list(this.#cwd);
-		const sessions = infos.map((info) => {
+		const sessions: SessionSummary[] = [];
+		for (const info of this.#index?.entries.values() ?? []) {
 			const hosted = this.#sessions.get(info.id);
+			const projectPath = this.#projectPathFor(info.cwd);
 			if (hosted && hosted.title() !== "新会话") {
 				const summary = hosted.summary();
-				return {
+				sessions.push({
 					...summary,
+					projectPath,
 					createdAt: info.created.getTime(),
 					updatedAt: hosted.isStreaming ? Date.now() : info.modified.getTime(),
 					// The loaded runtime knows the active branch; the file's total also counts
 					// abandoned branches from regenerate/fork.
 					messageCount: summary.messageCount,
-				};
+				});
+				continue;
 			}
-			return {
+			sessions.push({
 				id: info.id,
 				title: titleOf(info),
 				cwd: info.cwd,
+				projectPath,
 				messageCount: info.messageCount,
 				createdAt: info.created.getTime(),
 				updatedAt: info.modified.getTime(),
 				...(info.parentSessionPath ? { parentSessionPath: info.parentSessionPath } : {}),
 				running: hosted?.isStreaming ?? false,
 				persisted: true,
-			};
-		});
+			});
+		}
 		for (const hosted of this.#sessions.values()) {
 			if (sessions.some((session) => session.id === hosted.id)) continue;
 			// An empty session has no file; switching away from it discards it. Only
 			// keep the one the page is looking at, so "new" does not pile up rows.
 			if (!hosted.hasMessages && hosted.id !== this.#currentId) continue;
-			sessions.unshift(hosted.summary());
+			sessions.push({ ...hosted.summary(), projectPath: this.#projectPathFor(hosted.cwd) });
 		}
-		return { sessions, currentId: current?.id ?? null };
+		sessions.sort((left, right) => right.updatedAt - left.updatedAt);
+		const lastId = this.#projects.lastSessionId;
+		const currentId =
+			current?.id ??
+			(lastId && sessions.some((session) => session.id === lastId) ? lastId : null);
+		return { sessions, currentId };
 	}
 
-	async create(): Promise<HostedSession> {
+	/** Registered projects plus the directories found on disk but not added yet. */
+	async projects(): Promise<ProjectsResponse> {
+		await this.#refreshIndex();
+		const counts = new Map<string, { sessionCount: number; lastUsedAt: number }>();
+		for (const info of this.#index?.entries.values() ?? []) {
+			const key = pathKey(info.cwd);
+			const entry = counts.get(key) ?? { sessionCount: 0, lastUsedAt: 0 };
+			entry.sessionCount += 1;
+			entry.lastUsedAt = Math.max(entry.lastUsedAt, info.modified.getTime());
+			counts.set(key, entry);
+		}
+		// An open, unsaved session has no file yet but appears in the rail, so the
+		// settings count must include it or the two views disagree.
+		for (const hosted of this.#sessions.values()) {
+			if (this.#index?.entries.has(hosted.id)) continue;
+			if (!hosted.hasMessages && hosted.id !== this.#currentId) continue;
+			const key = pathKey(this.#projectPathFor(hosted.cwd));
+			const entry = counts.get(key) ?? { sessionCount: 0, lastUsedAt: 0 };
+			entry.sessionCount += 1;
+			entry.lastUsedAt = Math.max(entry.lastUsedAt, Date.now());
+			counts.set(key, entry);
+		}
+		const defaultPath = this.#projects.defaultPath;
+		const projects = this.#projects.list().map((project) => {
+			const count = counts.get(pathKey(project.path));
+			return {
+				path: project.path,
+				name: project.name,
+				pinned: project.pinned,
+				isDefault: defaultPath !== null && pathKey(defaultPath) === pathKey(project.path),
+				sessionCount: count?.sessionCount ?? 0,
+				lastUsedAt: Math.max(project.lastUsedAt, count?.lastUsedAt ?? 0),
+				trusted: this.trustDecision(project.path) === true,
+			};
+		});
+		projects.sort(
+			(left, right) =>
+				Number(right.pinned) - Number(left.pinned) ||
+				Number(right.isDefault) - Number(left.isDefault) ||
+				right.lastUsedAt - left.lastUsedAt,
+		);
+		return {
+			projects,
+			unregistered: discoverSessionDirectories(this.#projects.list().map((project) => project.path)),
+			defaultPath,
+		};
+	}
+
+	/** Add a directory to the sidebar; `makeDefault` also points new sessions at it. */
+	async addProject(input: { path: string; name?: string; makeDefault?: boolean }): Promise<void> {
+		const project = this.#projects.add(input.path, input.name);
+		if (input.makeDefault) this.#projects.setDefault(project.path);
+		this.invalidateSessions();
+		this.broadcastGlobal({ kind: "sessions_changed" });
+	}
+
+	async updateProject(input: { path: string; name?: string; pinned?: boolean; makeDefault?: boolean }): Promise<void> {
+		this.#projects.update(input.path, input);
+		this.broadcastGlobal({ kind: "sessions_changed" });
+	}
+
+	/** Remove a directory from the sidebar; its session files stay on disk. */
+	async removeProject(path: string): Promise<void> {
+		this.#projects.remove(path);
+		this.invalidateSessions();
+		this.broadcastGlobal({ kind: "sessions_changed" });
+	}
+
+	async create(projectPath?: string): Promise<HostedSession> {
+		const cwd = projectPath ? this.#requireProject(projectPath).path : this.cwd;
 		const previousId = this.#currentId;
-		const hosted = await this.#host(SessionManager.create(this.#cwd));
+		const hosted = await this.#host(SessionManager.create(cwd));
 		this.#currentId = hosted.id;
+		this.#projects.touch(cwd);
+		this.#projects.setLastSessionId(hosted.id);
 		// The kernel treats an empty session as disposable: switching away leaves no
 		// file. Match that here instead of keeping a runtime for every new click.
 		await this.#dropEmpty(previousId, hosted.id);
@@ -823,7 +902,7 @@ export class SessionHost {
 	async ensure(id: string): Promise<HostedSession> {
 		const existing = this.#sessions.get(id);
 		if (existing && !existing.disposed) return existing;
-		const path = SessionManager.findById(this.#cwd, id);
+		const path = await this.#findSessionPath(id);
 		if (!path) throw new Error(`Unknown session ${id}`);
 		return this.#host(SessionManager.open(path));
 	}
@@ -833,6 +912,8 @@ export class SessionHost {
 		const previousId = this.#currentId;
 		const hosted = await this.ensure(id);
 		this.#currentId = hosted.id;
+		this.#projects.touch(hosted.cwd);
+		this.#projects.setLastSessionId(hosted.id);
 		await this.#dropEmpty(previousId, hosted.id);
 		return hosted;
 	}
@@ -842,19 +923,23 @@ export class SessionHost {
 		const manager = SessionManager.open(path);
 		const hosted = await this.#host(manager);
 		this.#currentId = hosted.id;
+		this.#projects.touch(hosted.cwd);
+		this.#projects.setLastSessionId(hosted.id);
 		await this.#dropEmpty(previousId, hosted.id);
 		return hosted;
 	}
 
 	async delete(id: string): Promise<boolean> {
 		const hosted = this.#sessions.get(id);
-		const path = hosted?.sessionFile ?? SessionManager.findById(this.#cwd, id);
+		const path = hosted ? hosted.sessionFile : await this.#findSessionPath(id);
 		if (!path) {
 			if (!hosted) return false;
 			// An empty session has no file; disposing the runtime is the deletion.
 			await hosted.dispose();
 			this.#sessions.delete(id);
 			if (this.#currentId === id) this.#currentId = null;
+			if (this.#projects.lastSessionId === id) this.#projects.setLastSessionId(null);
+			this.invalidateSessions();
 			this.broadcastGlobal({ kind: "session_deleted", id });
 			this.broadcastGlobal({ kind: "sessions_changed" });
 			return true;
@@ -865,6 +950,8 @@ export class SessionHost {
 		}
 		this.#deleteFile(path);
 		if (this.#currentId === id) this.#currentId = null;
+		if (this.#projects.lastSessionId === id) this.#projects.setLastSessionId(null);
+		this.invalidateSessions();
 		this.broadcastGlobal({ kind: "session_deleted", id });
 		this.broadcastGlobal({ kind: "sessions_changed" });
 		return true;
@@ -875,12 +962,14 @@ export class SessionHost {
 		if (hosted) {
 			hosted.session.setSessionName(name);
 			hosted.broadcast({ kind: "session", id, name });
+			this.invalidateSessions();
 			this.broadcastGlobal({ kind: "sessions_changed" });
 			return;
 		}
-		const path = SessionManager.findById(this.#cwd, id);
+		const path = await this.#findSessionPath(id);
 		if (!path) throw new Error(`Unknown session ${id}`);
 		SessionManager.open(path).appendSessionInfo(name);
+		this.invalidateSessions();
 		this.broadcastGlobal({ kind: "sessions_changed" });
 	}
 
@@ -906,6 +995,7 @@ export class SessionHost {
 			fresh.newSession({ parentSession: source.sessionFile });
 			const hosted = await this.#host(fresh);
 			this.#currentId = hosted.id;
+			this.invalidateSessions();
 			this.broadcastGlobal({ kind: "sessions_changed" });
 			return hosted;
 		}
@@ -913,6 +1003,7 @@ export class SessionHost {
 		if (!path) throw new Error("分叉失败。");
 		const hosted = await this.#host(SessionManager.open(path));
 		this.#currentId = hosted.id;
+		this.invalidateSessions();
 		this.broadcastGlobal({ kind: "sessions_changed" });
 		return hosted;
 	}
@@ -1257,6 +1348,75 @@ export class SessionHost {
 		const sessions = [...this.#sessions.values()];
 		this.#sessions.clear();
 		await Promise.all(sessions.map((session) => session.dispose().catch(() => undefined)));
+	}
+
+	/** Drop the cached session-file list; the next read re-scans registered projects. */
+	invalidateSessions(): void {
+		this.#index = null;
+		this.#indexing = null;
+		this.#indexVersion += 1;
+	}
+
+	/**
+	 * Read every registered project's session list in parallel. The kernel's
+	 * per-directory list is what keeps this bounded: unregistered directories are
+	 * discovered separately and never parsed here.
+	 */
+	async #refreshIndex(force = false): Promise<void> {
+		if (!force && this.#index && Date.now() - this.#index.at < INDEX_TTL_MS) return;
+		if (this.#indexing) return this.#indexing;
+		const version = this.#indexVersion;
+		const indexing = (async () => {
+			const entries = new Map<string, SessionInfo>();
+			const listings = await Promise.all(
+				this.#projects.list().map(async (project) => {
+					const infos = await SessionManager.list(project.path).catch(() => []);
+					return infos.map((info) => (info.cwd ? info : { ...info, cwd: project.path }));
+				}),
+			);
+			for (const infos of listings) {
+				for (const info of infos) entries.set(info.id, info);
+			}
+			if (version === this.#indexVersion) this.#index = { at: Date.now(), entries };
+		})();
+		this.#indexing = indexing;
+		try {
+			await indexing;
+		} finally {
+			if (this.#indexing === indexing) this.#indexing = null;
+		}
+	}
+
+	/** Locate a session by id across registered projects, then restored directories. */
+	async #findSessionPath(id: string): Promise<string | undefined> {
+		await this.#refreshIndex();
+		const cached = this.#index?.entries.get(id);
+		if (cached) return cached.path;
+		await this.#refreshIndex(true);
+		const refreshed = this.#index?.entries.get(id);
+		if (refreshed) return refreshed.path;
+		const registered = this.#projects.list();
+		for (const project of registered) {
+			const path = SessionManager.findById(project.path, id);
+			if (path) return path;
+		}
+		// A session can be opened before its directory was added; finding it lets the
+		// page show the transcript, and adding the project is one click.
+		for (const directory of discoverSessionDirectories(registered.map((project) => project.path))) {
+			const path = SessionManager.findById(directory.path, id);
+			if (path) return path;
+		}
+		return undefined;
+	}
+
+	#projectPathFor(cwd: string): string {
+		return this.#projects.find(cwd)?.path ?? cwd;
+	}
+
+	#requireProject(path: string): { path: string } {
+		const project = this.#projects.find(path);
+		if (!project) throw new Error(`未添加的工作空间：${path}`);
+		return project;
 	}
 
 	async #host(manager: SessionManager): Promise<HostedSession> {

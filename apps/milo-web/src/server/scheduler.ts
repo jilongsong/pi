@@ -1,6 +1,10 @@
 // The automation scheduler: one timer for every automation, one queue for the
 // runs waiting on a slot, and the policy that decides whether a due automation
 // actually runs. Nothing here creates sessions; that is the runner's job.
+//
+// Concurrency is counted by the runner alone (`activeCount`), because the runner
+// is what knows a run exists before its session does. A second counter here
+// would count the same run twice and quietly halve the slot budget.
 import type { Automation, AutomationRun, SchedulerStatus } from "../contract/automations.ts";
 import type { AutomationRunner } from "./automation-runner.ts";
 import type { AutomationStore } from "./automation-store.ts";
@@ -18,6 +22,9 @@ const FAILURE_LIMIT = 3;
 
 type QueuedRun = { automationId: string; scheduledAt: number };
 
+/** What one due occurrence turned into. `queued` keeps an existing queue entry. */
+type Dispatch = "started" | "queued" | "skipped";
+
 export type SchedulerDeps = {
 	host: SessionHost;
 	store: AutomationStore;
@@ -33,23 +40,30 @@ export class AutomationScheduler {
 	#timer: ReturnType<typeof setTimeout> | null = null;
 	#fireAt: number | null = null;
 	#queue: QueuedRun[] = [];
-	/** Runs dispatched but not yet visible as active: session creation is async. */
-	#starting = 0;
 	#stopped = false;
+	/**
+	 * When this process started. It separates "the app was not running" from
+	 * "the timer fired late": both look like an overdue occurrence, only the
+	 * first one is a miss the user should be told about.
+	 */
+	readonly #startedAt: number;
 
 	constructor(deps: SchedulerDeps) {
 		this.#deps = deps;
 		this.#now = deps.now ?? Date.now;
+		this.#startedAt = this.#now();
 	}
 
 	start(): void {
+		// Runs a previous process left marked running cannot be resumed.
+		this.#deps.store.closeInterruptedRuns(this.#now());
 		this.tick();
 	}
 
 	status(): SchedulerStatus {
 		return {
 			nextFireAt: this.#fireAt,
-			running: this.#deps.runner.activeCount() + this.#starting,
+			running: this.#deps.runner.activeCount(),
 			queued: this.#queue.length,
 		};
 	}
@@ -58,7 +72,7 @@ export class AutomationScheduler {
 	tick(): void {
 		if (this.#stopped) return;
 		const now = this.#now();
-		this.#drainQueue();
+		this.#drainQueue(now);
 		let changed = false;
 		for (const automation of this.#deps.store.list()) {
 			if (this.#handleDue(automation, now)) changed = true;
@@ -83,21 +97,27 @@ export class AutomationScheduler {
 	}
 
 	#capacity(): number {
-		return MAX_CONCURRENT_RUNS - this.#deps.runner.activeCount() - this.#starting;
+		return MAX_CONCURRENT_RUNS - this.#deps.runner.activeCount();
 	}
 
-	#drainQueue(): void {
-		while (this.#queue.length > 0 && this.#capacity() > 0) {
+	#find(id: string): Automation | undefined {
+		return this.#deps.store.list().find((entry) => entry.id === id);
+	}
+
+	/** Start the oldest wait that can start now; anything ahead of it still blocks the line. */
+	#drainQueue(now: number): void {
+		while (this.#queue.length > 0) {
 			const next = this.#queue[0];
 			if (!next) return;
-			const automation = this.#deps.store.list().find((entry) => entry.id === next.automationId);
-			if (!automation) {
+			const automation = this.#find(next.automationId);
+			if (!automation || !this.#eligible(automation)) {
 				this.#queue.shift();
 				continue;
 			}
+			const dispatch = this.#dispatch(automation, next.scheduledAt, now, true);
+			// Still no slot (or the earlier run is still going): keep it at the head.
+			if (dispatch === "queued") return;
 			this.#queue.shift();
-			if (!this.#eligible(automation) || this.#deps.runner.running(automation.id)) continue;
-			this.#start(automation, next.scheduledAt);
 		}
 	}
 
@@ -128,83 +148,107 @@ export class AutomationScheduler {
 		if (missed > 0) {
 			this.#recordSkipped(automation, due, "missed", `应用没运行期间错过了 ${missed} 次触发，只补跑最近一次。`);
 		}
-		this.#dispatch(automation, latest, now);
+		this.#dispatch(automation, latest, now, false);
 		return true;
 	}
 
-	#dispatch(automation: Automation, scheduledAt: number, now: number): void {
-		const overdueMs = now - scheduledAt;
-		if (automation.catchUp === "none" && overdueMs > 1000) {
-			this.#recordSkipped(automation, scheduledAt, "missed", "这次触发在应用未运行期间错过，按设置不补跑。");
-			return;
-		}
-		if (overdueMs > automation.misfireGraceSeconds * 1000) {
+	/**
+	 * Apply the policy to one due occurrence. `queued` means the occurrence is
+	 * arriving from the wait list, so failing to start keeps it there instead of
+	 * pushing a second entry for the same automation.
+	 */
+	#dispatch(automation: Automation, scheduledAt: number, now: number, queued: boolean): Dispatch {
+		if (now - scheduledAt > automation.misfireGraceSeconds * 1000) {
 			this.#recordSkipped(
 				automation,
 				scheduledAt,
 				"missed",
 				`错过超过 ${Math.round(automation.misfireGraceSeconds / 60)} 分钟，不补跑。`,
 			);
-			return;
+			return "skipped";
+		}
+		// `catchUp: none` refuses occurrences from before this process started. A
+		// late timer for an occurrence this process was already alive for still
+		// runs: that lateness is the event loop's, not a missed window.
+		if (automation.catchUp === "none" && scheduledAt < this.#startedAt) {
+			this.#recordSkipped(automation, scheduledAt, "missed", "这次触发在应用未运行期间错过，按设置不补跑。");
+			return "skipped";
 		}
 		if (this.#inQuietHours(automation, scheduledAt)) {
 			this.#recordSkipped(automation, scheduledAt, "quiet-hours", "这次触发落在静默时段内。");
-			return;
+			return "skipped";
 		}
 		const limit = this.#quotaExceeded(automation, now);
 		if (limit === "daily-limit") {
 			this.#recordSkipped(automation, scheduledAt, limit, "已达到今日运行次数上限。");
-			return;
+			return "skipped";
 		}
 		if (limit === "cost-limit") {
 			this.#recordSkipped(automation, scheduledAt, limit, "已达到今日成本上限。");
-			return;
+			return "skipped";
 		}
 		if (this.#deps.runner.running(automation.id)) {
 			if (automation.overlap === "skip") {
 				this.#recordSkipped(automation, scheduledAt, "overlap", "上一次运行还没结束。");
-				return;
+				return "skipped";
 			}
 			if (automation.overlap === "replace") {
+				// The old run records itself as aborted; a newer run already owns
+				// this automation in the runner, so starting now is safe.
 				this.#deps.runner.stop(automation.id);
 			} else {
-				this.#enqueue(automation, scheduledAt);
-				return;
+				return this.#enqueue(automation, scheduledAt, queued);
 			}
 		}
-		if (this.#capacity() <= 0) {
-			this.#enqueue(automation, scheduledAt);
-			return;
-		}
+		if (this.#capacity() <= 0) return this.#enqueue(automation, scheduledAt, queued);
 		this.#start(automation, scheduledAt);
+		return "started";
 	}
 
-	#enqueue(automation: Automation, scheduledAt: number): void {
+	#enqueue(automation: Automation, scheduledAt: number, queued: boolean): Dispatch {
+		if (queued) return "queued";
 		if (this.#queue.length >= MAX_QUEUE) {
 			this.#recordSkipped(automation, scheduledAt, "queue-full", "等待队列已满。");
-			return;
+			return "skipped";
 		}
-		this.#queue.push({ automationId: automation.id, scheduledAt });
+		// One wait per automation: a newer occurrence makes the older one pointless.
+		const index = this.#queue.findIndex((entry) => entry.automationId === automation.id);
+		const entry: QueuedRun = { automationId: automation.id, scheduledAt };
+		if (index >= 0) this.#queue[index] = entry;
+		else this.#queue.push(entry);
 		this.#deps.onChange?.();
+		return "queued";
 	}
 
 	#start(automation: Automation, scheduledAt: number): void {
-		this.#starting += 1;
 		void this.#deps.runner.run(automation, "schedule", scheduledAt, (run) => {
-			this.#starting = Math.max(0, this.#starting - 1);
 			this.#recordCompletion(automation, run);
 		});
 	}
 
 	#recordCompletion(automation: Automation, run: AutomationRun): void {
+		// A replaced run finishes after its successor started. The successor owns
+		// the row, and the stop was the user's decision rather than a failure.
+		const previous = automation.lastRun;
+		const superseded =
+			previous !== undefined &&
+			previous.id !== run.id &&
+			previous.status !== "skipped" &&
+			previous.startedAt >= run.startedAt;
+		if (superseded) {
+			this.#deps.onChange?.();
+			setImmediate(() => this.tick());
+			return;
+		}
 		automation.lastRun = run;
-		if (run.status === "failed" || run.status === "aborted") {
+		if (run.status === "failed") {
 			automation.consecutiveFailures += 1;
 			if (automation.consecutiveFailures >= FAILURE_LIMIT) {
 				automation.pausedReason = "failures";
 				automation.enabled = false;
 			}
-		} else {
+		} else if (run.status !== "aborted") {
+			// A stop is neither a success nor a failure; it leaves the streak alone.
 			automation.consecutiveFailures = 0;
 		}
 		this.#deps.store.persist();

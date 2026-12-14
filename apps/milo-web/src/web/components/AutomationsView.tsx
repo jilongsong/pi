@@ -1,6 +1,6 @@
-// The automation workspace: the list that lives in the left column and the
-// editor that fills the rest. Creating starts from a template, so the first
-// useful automation takes three interactions: a card, a time, and save.
+// The automation workspace: the list of plans on the left, the editor for the
+// chosen one on the right. Creating starts from a template row, so the first
+// useful automation takes three interactions: a row, a time, and save.
 import { Loader2, Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type {
@@ -59,7 +59,7 @@ function planZone(automation: Automation): string {
 }
 
 /** The dot before a row's name: what the last run says about this automation. */
-function statusColor(automation: Automation): string {
+function statusDot(automation: Automation): string {
 	if (automation.pausedReason) return "bg-amber-500";
 	switch (automation.lastRun?.status) {
 		case "running":
@@ -76,27 +76,36 @@ function statusColor(automation: Automation): string {
 	}
 }
 
-function lastRunLabel(automation: Automation): string {
-	if (automation.pausedReason === "failures") return "已暂停";
-	if (!automation.enabled) return "已停用";
+/** The row's second line: what the plan does, then what last happened. */
+function rowMeta(automation: Automation): string {
+	const plan = describeSchedule(automation.schedule);
 	const run = automation.lastRun;
-	if (!run) return "还没运行";
-	switch (run.status) {
-		case "running":
-			return "运行中";
+	if (automation.pausedReason === "failures") return `${plan} · 连续失败已暂停`;
+	if (!automation.enabled) return `${plan} · 已停用`;
+	switch (run?.status) {
 		case "ok":
-			return "上次完成";
+			return `${plan} · 上次完成`;
 		case "attention":
-			return "上次需关注";
+			return `${plan} · 上次需关注`;
 		case "failed":
-			return "上次失败";
+			return `${plan} · 上次失败`;
 		case "aborted":
-			return "上次已停止";
+			return `${plan} · 上次已停止`;
+		case "running":
+			return `${plan} · 正在运行`;
 		case "skipped":
-			return "上次已跳过";
-		case "queued":
-			return "排队中";
+			return `${plan} · 上次已跳过`;
+		default:
+			return `${plan} · 还没运行`;
 	}
+}
+
+/** A plan that is on and scheduled shows when; anything else shows why not. */
+function rowTrailing(automation: Automation): string {
+	if (automation.enabled && automation.nextRunAt !== null) {
+		return describeNext(automation.nextRunAt, planZone(automation));
+	}
+	return automation.pausedReason ? "已暂停" : "已停用";
 }
 
 function Row({
@@ -112,24 +121,53 @@ function Row({
 		<button
 			type="button"
 			onClick={onSelect}
+			aria-current={active ? "true" : undefined}
 			className={cn(
-				"w-full rounded-[9px] px-2 py-1.5 text-left transition-colors duration-150",
+				"w-full rounded-[9px] px-2 py-[7px] text-left transition-colors duration-150",
 				active ? "bg-selected" : "hover:bg-selected-hover",
 			)}
 		>
-			<div className="flex items-center gap-1.5">
-				<span className={cn("size-1.5 shrink-0 rounded-full", statusColor(automation))} />
-				<span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{automation.name}</span>
+			<div className="flex items-center gap-2">
+				<span className={cn("size-1.5 shrink-0 rounded-full", statusDot(automation))} />
+				<span className="min-w-0 flex-1 truncate text-[12.5px] font-medium leading-5">{automation.name}</span>
+				<span className="shrink-0 text-[10.5px] tabular-nums leading-4 text-muted-foreground/50">
+					{rowTrailing(automation)}
+				</span>
 			</div>
-			<div className="mt-0.5 pl-3 text-[11px] leading-4 text-muted-foreground/70">
-				{describeSchedule(automation.schedule)}
-			</div>
-			<div className="pl-3 text-[10.5px] leading-4 text-muted-foreground/45">
-				{automation.enabled && automation.nextRunAt !== null
-					? `下次 ${describeNext(automation.nextRunAt, planZone(automation))}`
-					: lastRunLabel(automation)}
+			<div className="truncate pl-[14px] text-[11px] leading-4 text-muted-foreground/55">
+				{rowMeta(automation)}
 			</div>
 		</button>
+	);
+}
+
+/** The three starting points, as rows: a row reads faster than a card grid. */
+function TemplateRows({ active, onChoose }: { active?: string; onChoose: (template: Template) => void }) {
+	return (
+		<section className="mb-5">
+			<div className="flex items-baseline justify-between">
+				<span className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-muted-foreground/70">
+					模板
+				</span>
+				<span className="text-[11px] text-muted-foreground/50">挑一个，改时间和任务就能用</span>
+			</div>
+			<div className="mt-1">
+				{TEMPLATES.map((template) => (
+					<button
+						key={template.name}
+						type="button"
+						onClick={() => onChoose(template)}
+						className={cn(
+							"group flex h-9 w-full items-center gap-3 rounded-[9px] px-2 text-left transition-colors duration-150",
+							active === template.name ? "bg-selected" : "hover:bg-selected-hover",
+						)}
+					>
+						<span className="min-w-0 flex-1 truncate text-[13px] leading-5">{template.name}</span>
+						<span className="shrink-0 text-[11px] text-muted-foreground/55">{template.hint}</span>
+					</button>
+				))}
+			</div>
+		</section>
 	);
 }
 
@@ -183,126 +221,103 @@ export function AutomationsView({ onOpenSession }: { onOpenSession: (sessionId: 
 		};
 	}, [current?.id, version]);
 
-	const chooseTemplate = (template: Template): void => {
+	const startNew = (template?: Template): void => {
 		setSelected(null);
-		setSeed({ name: template.name, prompt: template.prompt, plan: template.plan, access: template.access });
-	};
-
-	const startNew = (): void => {
-		setSelected(null);
-		setSeed(null);
+		setSeed(
+			template
+				? { name: template.name, prompt: template.prompt, plan: template.plan, access: template.access }
+				: null,
+		);
 	};
 
 	return (
 		<div className="flex min-h-0 flex-1">
-			<aside className="flex w-[238px] shrink-0 flex-col overflow-y-auto border-r border-border/60 px-2 py-2">
-				<button
-					type="button"
-					onClick={startNew}
-					className="flex h-8 w-full items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-muted-foreground transition-colors hover:bg-selected-hover hover:text-foreground"
-				>
-					<Plus className="size-3.5" />
-					新建自动化
-				</button>
-				<div className="mt-1.5 flex flex-col gap-0.5">
+			<aside className="flex w-[252px] shrink-0 flex-col border-r border-border/60">
+				<div className="px-2 pb-1 pt-2">
+					<button
+						type="button"
+						onClick={() => startNew()}
+						className={cn(
+							"flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2 text-left text-[13px] transition-colors duration-150",
+							selected === null
+								? "bg-selected text-foreground"
+								: "text-foreground/80 hover:bg-selected-hover hover:text-foreground",
+						)}
+					>
+						<Plus className="size-4 shrink-0 text-muted-foreground" />
+						<span className="min-w-0 flex-1 truncate leading-5">新建自动化</span>
+					</button>
+				</div>
+
+				<div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
 					{loading ? (
 						<div className="flex items-center gap-2 px-2 py-3 text-[11.5px] text-muted-foreground/60">
 							<Loader2 className="size-3.5 animate-spin" />
 							正在读取…
 						</div>
 					) : data && data.automations.length === 0 ? (
-						<p className="px-2 py-3 text-[11.5px] leading-5 text-muted-foreground/60">
+						<p className="px-2 pb-2 pt-1 text-[11.5px] leading-5 text-muted-foreground/60">
 							还没有自动化。右侧挑一个模板，改一下时间就能用。
 						</p>
 					) : (
-						data?.automations.map((automation) => (
-							<Row
-								key={automation.id}
-								automation={automation}
-								active={automation.id === selected}
-								onSelect={() => {
-									setSelected(automation.id);
-									setSeed(null);
-								}}
-							/>
-						))
+						<div className="flex flex-col gap-0.5">
+							{data?.automations.map((automation) => (
+								<Row
+									key={automation.id}
+									automation={automation}
+									active={automation.id === selected}
+									onSelect={() => {
+										setSelected(automation.id);
+										setSeed(null);
+									}}
+								/>
+							))}
+						</div>
 					)}
 				</div>
+
 				{data?.scheduler ? (
-					<p className="mt-auto px-2 pt-3 text-[10px] leading-4 text-muted-foreground/40">
-						{data.scheduler.running > 0 ? `${data.scheduler.running} 个运行中 · ` : ""}
-						{data.scheduler.queued > 0 ? `${data.scheduler.queued} 个排队 · ` : ""}
-						{data.scheduler.nextFireAt === null ? "没有待运行的计划" : "调度器已就绪"}
+					<p className="shrink-0 border-t border-border/50 px-3 py-2 text-[10px] leading-4 text-muted-foreground/45">
+						{data.scheduler.running > 0 ? `${data.scheduler.running} 个运行中` : "空闲"}
+						{data.scheduler.queued > 0 ? ` · ${data.scheduler.queued} 个排队` : ""}
+						{data.scheduler.nextFireAt === null ? " · 没有待运行的计划" : ""}
 					</p>
 				) : null}
 			</aside>
 
 			<div className="flex min-w-0 flex-1 flex-col">
-				{selected === null ? (
-					<TemplateStrip onChoose={chooseTemplate} active={seed?.name} />
-				) : null}
-				<div className="flex min-h-0 flex-1 flex-col">
-					{current ? (
-						<AutomationForm
-							automation={current}
-							onSaved={() => void refresh()}
-							onDeleted={() => {
-								setSelected(null);
-								void refresh();
-							}}
-							onRun={() => void refresh()}
-						>
-							<AutomationRuns automation={current} runs={runs} onOpenSession={onOpenSession} />
-						</AutomationForm>
-					) : (
-						<AutomationForm
-							automation={null}
-							seed={seed ?? undefined}
-							onSaved={(created) => {
-								setSelected(created.id);
-								setSeed(null);
-								void refresh();
-							}}
-							onDeleted={() => undefined}
-							onRun={() => undefined}
-						/>
-					)}
-				</div>
-				{error ? (
-					<p className="shrink-0 border-t border-border/60 px-6 py-2 text-[11.5px] text-destructive">{error}</p>
-				) : null}
-			</div>
-		</div>
-	);
-}
-
-/** Three starting points; choosing one fills the form to the right. */
-function TemplateStrip({ onChoose, active }: { onChoose: (template: Template) => void; active?: string }) {
-	return (
-		<div className="shrink-0 px-6 pt-4">
-			<div className="flex items-baseline justify-between">
-				<h2 className="text-[13px] font-semibold tracking-[-0.01em]">新建自动化</h2>
-				<span className="text-[11px] text-muted-foreground/50">从模板开始，或直接填写下面的表单</span>
-			</div>
-			<div className="mt-2 grid gap-2 sm:grid-cols-3">
-				{TEMPLATES.map((template) => (
-					<button
-						key={template.name}
-						type="button"
-						onClick={() => onChoose(template)}
-						className={cn(
-							"rounded-[12px] border p-2.5 text-left transition-colors duration-150",
-							active === template.name
-								? "border-primary/50 bg-primary/[0.05]"
-								: "border-border/70 hover:bg-secondary/30",
-						)}
+				{current ? (
+					<AutomationForm
+						automation={current}
+						onSaved={() => void refresh()}
+						onDeleted={() => {
+							setSelected(null);
+							void refresh();
+						}}
+						onRun={() => void refresh()}
 					>
-						<span className="block text-[12.5px] font-medium">{template.name}</span>
-						<span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground/70">
-							{template.hint}
-						</span>
-					</button>
-				))}
+						<AutomationRuns automation={current} runs={runs} onOpenSession={onOpenSession} />
+					</AutomationForm>
+				) : (
+					<AutomationForm
+						automation={null}
+						seed={seed ?? undefined}
+						header={<TemplateRows active={seed?.name} onChoose={startNew} />}
+						onSaved={(created) => {
+							setSelected(created.id);
+							setSeed(null);
+							void refresh();
+						}}
+						onDeleted={() => undefined}
+						onRun={() => undefined}
+					/>
+				)}
+
+				{error ? (
+					<p className="shrink-0 border-t border-border/50 px-6 py-2 text-[11.5px] leading-5 text-destructive-text">
+						{error}
+					</p>
+				) : null}
 			</div>
 		</div>
 	);

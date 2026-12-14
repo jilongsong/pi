@@ -1,0 +1,954 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>项目会话管理 · 三版选型</title>
+<style>
+	:root {
+		--background: #e8e8ea;
+		--surface: #ffffff;
+		--foreground: #1d1d1f;
+		--muted: #6e6e73;
+		--faint: rgba(110, 110, 115, 0.55);
+		--line: rgba(0, 0, 0, 0.08);
+		--selected: rgba(0, 0, 0, 0.065);
+		--hover: rgba(0, 0, 0, 0.035);
+		--primary: #0071e3;
+		--green: #1b8a3a;
+		--radius: 12px;
+	}
+	* { box-sizing: border-box; }
+	html, body { margin: 0; }
+	body {
+		background: #f2f2f4;
+		color: var(--foreground);
+		font-family: "Instrument Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+		-webkit-font-smoothing: antialiased;
+		text-rendering: optimizeLegibility;
+	}
+	svg { display: block; }
+	.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+	.i.sm { width: 14px; height: 14px; }
+	.i.xs { width: 12px; height: 12px; }
+	.i.fill { fill: currentColor; stroke: none; }
+
+	.page { max-width: 1300px; margin: 0 auto; padding: 40px 32px 80px; }
+	.page-head { max-width: 860px; margin-bottom: 34px; }
+	.eyebrow { font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+	h1 { font-size: 24px; line-height: 32px; letter-spacing: -0.025em; margin: 0 0 10px; }
+	.sub { font-size: 13px; line-height: 21px; color: var(--muted); margin: 0; }
+	.sub code { font-family: "Spline Sans Mono", ui-monospace, Consolas, monospace; font-size: 11.5px; background: rgba(0,0,0,.05); padding: 1px 5px; border-radius: 4px; }
+
+	.card { background: #fff; border: 1px solid rgba(0,0,0,.07); border-radius: 18px; padding: 20px; margin-bottom: 28px; box-shadow: 0 1px 2px rgba(0,0,0,.03); }
+	.card-head { display: flex; align-items: baseline; gap: 10px; margin: 0 4px 4px; }
+	.card-head h2 { font-size: 15px; letter-spacing: -0.015em; margin: 0; }
+	.pill { font-size: 10px; letter-spacing: .04em; padding: 2px 7px; border-radius: 999px; background: rgba(0,0,0,.05); color: var(--muted); }
+	.pill.blue { background: rgba(0,113,227,.1); color: #0062c4; }
+	.card-note { font-size: 12px; line-height: 19px; color: var(--muted); margin: 2px 4px 16px; }
+	.card-note b { color: rgba(29,29,31,.85); font-weight: 500; }
+
+	.shot {
+		width: 1200px; height: 780px; display: flex; overflow: hidden;
+		background: var(--background); border: 1px solid rgba(0,0,0,.09); border-radius: 14px;
+		box-shadow: 0 18px 50px -30px rgba(0,0,0,.35);
+	}
+
+	/* ---------- rail ---------- */
+	.rail { width: 288px; flex: none; display: flex; flex-direction: column; padding: 0 8px; }
+	.rail-head { height: 56px; flex: none; display: flex; align-items: center; gap: 9px; padding: 0 10px; }
+	.bot { width: 26px; height: 26px; color: var(--foreground); }
+	.brand { font-size: 14px; font-weight: 650; letter-spacing: -0.01em; }
+	.icon-btn { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: default; }
+	.icon-btn:hover { background: var(--hover); color: var(--foreground); }
+	.head-spacer { flex: 1; }
+
+	.project-switch {
+		display: flex; align-items: center; gap: 8px; height: 34px; margin: 0 0 4px;
+		padding: 0 8px; border: 0; border-radius: 9px; background: rgba(0,0,0,.045);
+		color: var(--foreground); font: inherit; text-align: left; width: 100%; cursor: default;
+	}
+	.project-switch:hover { background: rgba(0,0,0,.07); }
+	.project-switch .folder { color: var(--muted); }
+	.project-switch .name { flex: 1; min-width: 0; font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.project-switch .count { font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+	.project-switch .chev { color: rgba(110,110,115,.7); }
+
+	.scope { display: flex; align-items: stretch; height: 34px; margin: 0 0 4px; border-radius: 9px; background: rgba(0,0,0,.045); overflow: hidden; }
+	.scope:hover { background: rgba(0,0,0,.06); }
+	.scope-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0 8px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: default; }
+	.scope-main .name { flex: 1; min-width: 0; font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.scope-main .count { font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+	.scope-all { display: grid; place-items: center; width: 34px; flex: none; border: 0; border-left: 1px solid rgba(0,0,0,.07); background: transparent; color: var(--muted); cursor: default; }
+	.scope-all:hover { background: rgba(0,0,0,.05); color: var(--foreground); }
+	.scope[data-mode="all"] .scope-main { color: var(--muted); font-weight: 450; }
+	.scope[data-mode="all"] .scope-all { background: rgba(0,0,0,.07); color: var(--foreground); }
+
+	.action {
+		display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 9px; width: 100%;
+		border: 0; border-radius: 8px; background: transparent; color: rgba(29,29,31,.82);
+		font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: default;
+	}
+	.action:hover { background: var(--hover); color: var(--foreground); }
+	.action .i { color: var(--muted); }
+	.action .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.action kbd { font: inherit; font-size: 10px; color: rgba(110,110,115,.55); letter-spacing: .02em; }
+	.action .plus { transition: none; }
+
+	.rail-actions { padding: 0; }
+	.sessions { flex: 1; min-height: 0; overflow: hidden; padding: 4px 0 8px; }
+
+	.group-label { display: flex; align-items: baseline; gap: 6px; padding: 13px 9px 4px; }
+	.group-label .label { font-size: 10.5px; font-weight: 550; letter-spacing: .08em; text-transform: uppercase; color: rgba(110,110,115,.62); }
+	.group-label .n { font-size: 10px; color: rgba(110,110,115,.4); font-variant-numeric: tabular-nums; }
+
+	.sess { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border-radius: 8px; color: rgba(29,29,31,.78); }
+	.sess:hover { background: var(--hover); color: var(--foreground); }
+	.sess.active { background: var(--selected); color: var(--foreground); }
+	.sess .title { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.sess .time { font-size: 10.5px; color: rgba(110,110,115,.55); font-variant-numeric: tabular-nums; }
+	.sess .more { position: absolute; right: 6px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); opacity: 0; background: var(--background); }
+	.sess:hover .more { opacity: 1; }
+	.sess:hover .time { opacity: 0; }
+	.sess .proj-dot { width: 5px; height: 5px; border-radius: 999px; flex: none; background: rgba(110,110,115,.35); }
+	.run-dot { position: relative; width: 6px; height: 6px; flex: none; }
+	.run-dot::before { content: ""; position: absolute; inset: 0; border-radius: 999px; background: #34c759; box-shadow: 0 0 0 3px rgba(52,199,89,.16); }
+
+	.proj-group { margin-top: 6px; }
+	.proj-head { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 8px; border-radius: 7px; color: rgba(29,29,31,.85); }
+	.proj-head:hover { background: var(--hover); }
+	.proj-head .chev { color: rgba(110,110,115,.55); }
+	.proj-head .folder { color: var(--muted); }
+	.proj-head .name { font-size: 12.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.proj-head .n { font-size: 10px; color: rgba(110,110,115,.5); font-variant-numeric: tabular-nums; }
+	.proj-head .grow { flex: 1; }
+	.proj-head .add { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--muted); }
+	.proj-head .add:hover { background: rgba(0,0,0,.06); color: var(--foreground); }
+	.proj-head.unregistered { color: var(--muted); }
+	.proj-head.unregistered .name { font-weight: 450; }
+	.proj-sessions { padding-left: 10px; }
+	.proj-sessions .sess { height: 32px; }
+	.see-all { height: 28px; display: flex; align-items: center; padding: 0 8px 0 25px; font-size: 11.5px; color: rgba(110,110,115,.75); }
+	.see-all:hover { color: var(--foreground); }
+
+	.rail-foot { flex: none; border-top: 1px solid rgba(0,0,0,.06); padding: 7px 0 8px; }
+
+	/* ---------- island ---------- */
+	.island { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface); border-radius: 12px 0 0 0; overflow: hidden; }
+	.toolbar { height: 52px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
+	.toolbar .title { margin-left: 6px; font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+	.toolbar .right { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+	.island-body { flex: 1; min-height: 0; padding: 24px 36px 0; display: flex; flex-direction: column; }
+	.thread { width: 100%; max-width: 760px; margin: 0 auto; flex: 1; }
+	.user-bubble { margin: 0 0 26px auto; width: fit-content; max-width: 74%; background: rgba(0,0,0,.05); border-radius: 14px; padding: 8px 12px; font-size: 13.5px; line-height: 21px; }
+	.turn-head { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11.5px; margin-bottom: 7px; }
+	.turn-head .bot { width: 17px; height: 17px; color: var(--foreground); }
+	.prose { font-size: 13.5px; line-height: 22px; color: #1d1d1f; }
+	.prose p { margin: 0 0 10px; }
+	.prose ul { margin: 0 0 12px; padding-left: 18px; }
+	.prose li { margin: 2px 0; }
+	.prose code { font-family: "Spline Sans Mono", ui-monospace, Consolas, monospace; font-size: 11.5px; background: rgba(0,0,0,.05); padding: 1px 4px; border-radius: 4px; }
+	.tool-row { display: flex; align-items: center; gap: 8px; height: 32px; margin: 12px 0; padding: 0 9px; border-radius: 8px; background: rgba(0,0,0,.032); font-family: "Spline Sans Mono", ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--muted); }
+	.tool-row .check { margin-left: auto; color: var(--green); }
+	.composer-wrap { flex: none; padding: 0 36px 20px; }
+	.composer { max-width: 760px; margin: 0 auto; border: 1px solid rgba(0,0,0,.09); border-radius: 14px; background: #fff; padding: 11px 12px 8px; box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 10px 28px -18px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.7); }
+	.composer .placeholder { font-size: 13.5px; line-height: 20px; color: rgba(110,110,115,.72); padding: 0 2px 10px; }
+	.composer .bar { display: flex; align-items: center; gap: 8px; }
+	.chip { display: flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 7px; background: rgba(0,0,0,.045); font-size: 11.5px; color: var(--muted); }
+	.send { margin-left: auto; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; background: var(--foreground); color: #fff; }
+
+	/* ---------- settings shot ---------- */
+	.shot.settings { position: relative; }
+	.dim { position: absolute; inset: 0; background: rgba(0,0,0,.2); z-index: 4; }
+	.dialog { position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 1010px; height: 620px; display: flex; background: #fff; border-radius: 16px; overflow: hidden; box-shadow: 0 30px 90px -30px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.06); }
+	.dlg-nav { width: 196px; flex: none; background: #f7f7f8; border-right: 1px solid rgba(0,0,0,.07); padding: 14px 12px; display: flex; flex-direction: column; }
+	.dlg-nav h3 { font-size: 15px; font-weight: 650; letter-spacing: -0.015em; margin: 2px 8px 2px; }
+	.dlg-nav .hint { font-size: 10.5px; color: var(--muted); margin: 0 8px 18px; }
+	.nav-item { display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 9px; border-radius: 9px; font-size: 12.5px; color: var(--muted); margin-bottom: 2px; }
+	.nav-item.active { background: #fff; color: var(--foreground); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+	.dlg-nav .foot { margin-top: auto; font-size: 10px; color: rgba(110,110,115,.6); padding: 0 8px; }
+	.dlg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+	.dlg-head { height: 68px; flex: none; border-bottom: 1px solid rgba(0,0,0,.07); display: flex; align-items: flex-start; padding: 15px 24px 0; }
+	.dlg-head .t { font-size: 16px; font-weight: 650; letter-spacing: -0.02em; }
+	.dlg-head .d { font-size: 11.5px; line-height: 18px; color: var(--muted); margin-top: 2px; }
+	.dlg-head .close { margin-left: auto; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 999px; color: var(--muted); }
+	.dlg-body { flex: 1; overflow: hidden; padding: 18px 24px 22px; }
+	.default-card { border-radius: 12px; background: #f7f7f8; padding: 12px 14px 14px; margin-bottom: 20px; }
+	.default-card .lbl { font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+	.default-card .sel { display: flex; align-items: center; gap: 9px; height: 38px; background: #fff; border: 1px solid rgba(0,0,0,.09); border-radius: 9px; padding: 0 10px; }
+	.default-card .sel .folder { color: var(--muted); }
+	.default-card .sel .name { font-size: 12.5px; font-weight: 550; }
+	.default-card .sel .path { flex: 1; min-width: 0; font-family: "Spline Sans Mono", ui-monospace, Consolas, monospace; font-size: 10.5px; color: rgba(110,110,115,.7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.default-card .hint { font-size: 11px; color: var(--muted); margin-top: 7px; }
+	.list-head { display: grid; grid-template-columns: 1fr 64px 112px 62px 30px; gap: 8px; padding: 0 8px 6px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: rgba(110,110,115,.65); }
+	.proj-row { display: grid; grid-template-columns: 1fr 64px 112px 62px 30px; gap: 8px; align-items: center; height: 54px; padding: 0 8px; border-radius: 9px; }
+	.proj-row:hover { background: rgba(0,0,0,.03); }
+	.proj-row .who { min-width: 0; }
+	.proj-row .nm { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 550; }
+	.proj-row .nm .folder { color: var(--muted); }
+	.proj-row .nm .badge { font-size: 9.5px; font-weight: 450; color: rgba(110,110,115,.7); background: rgba(0,0,0,.05); border-radius: 999px; padding: 1px 6px; }
+	.proj-row .pth { font-family: "Spline Sans Mono", ui-monospace, Consolas, monospace; font-size: 10.5px; color: rgba(110,110,115,.72); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.proj-row .num { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+	.radio { width: 16px; height: 16px; border-radius: 999px; border: 1.3px solid rgba(0,0,0,.22); display: grid; place-items: center; }
+	.radio.on { border-color: var(--primary); }
+	.radio.on::after { content: ""; width: 8px; height: 8px; border-radius: 999px; background: var(--primary); }
+	.row-actions { color: var(--muted); width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; }
+	.row-actions:hover { background: rgba(0,0,0,.05); color: var(--foreground); }
+	.dlg-foot { display: flex; align-items: center; gap: 8px; padding: 4px 8px 0; margin-top: 6px; }
+	.btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 8px; font-size: 11.5px; font-weight: 500; border: 1px solid rgba(0,0,0,.1); background: #fff; color: var(--foreground); }
+	.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+	.btn.primary { border-color: transparent; background: var(--primary); color: #fff; }
+
+	/* ---------- detail shot ---------- */
+	.shot.details { height: 500px; align-items: flex-start; gap: 40px; padding: 40px; }
+	.menu { width: 296px; background: rgba(255,255,255,.96); border-radius: 12px; box-shadow: 0 16px 44px -14px rgba(0,0,0,.32), 0 0 0 1px rgba(0,0,0,.07); padding: 6px; }
+	.menu .m-head { font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; color: rgba(110,110,115,.7); padding: 7px 9px 5px; }
+	.menu .m-item { display: flex; align-items: center; gap: 9px; height: 33px; padding: 0 9px; border-radius: 7px; font-size: 12.5px; color: rgba(29,29,31,.85); }
+	.menu .m-item:hover { background: var(--selected); }
+	.menu .m-item.active { background: rgba(0,0,0,.05); }
+	.menu .m-item .folder { color: var(--muted); }
+	.menu .m-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.menu .m-item .n { font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; }
+	.menu .m-item .badge { font-size: 9.5px; color: var(--muted); background: rgba(0,0,0,.05); border-radius: 999px; padding: 1px 6px; }
+	.menu .check { color: var(--primary); }
+	.menu .sep { height: 1px; background: rgba(0,0,0,.07); margin: 5px 6px; }
+	.menu .m-item .grid { color: var(--muted); }
+
+	.add-dialog { width: 444px; background: #fff; border-radius: 14px; box-shadow: 0 24px 70px -24px rgba(0,0,0,.4), 0 0 0 1px rgba(0,0,0,.07); padding: 20px; }
+	.add-dialog h4 { font-size: 15px; margin: 0 0 4px; letter-spacing: -0.015em; }
+	.add-dialog .sub2 { font-size: 11.5px; line-height: 18px; color: var(--muted); margin: 0 0 16px; }
+	.field { margin-bottom: 12px; }
+	.field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 5px; }
+	.input { display: flex; align-items: center; gap: 8px; height: 34px; border: 1px solid rgba(0,0,0,.12); border-radius: 8px; padding: 0 9px; font-family: "Spline Sans Mono", ui-monospace, Consolas, monospace; font-size: 11px; color: rgba(29,29,31,.8); }
+	.input .browse { margin-left: auto; font-family: inherit; font-size: 11px; color: var(--primary); padding-left: 8px; border-left: 1px solid rgba(0,0,0,.08); }
+	.field .plain { font-family: inherit; font-size: 12.5px; }
+	.checkline { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: rgba(29,29,31,.75); margin: 14px 0 12px; }
+	.checkbox { width: 15px; height: 15px; border-radius: 4px; border: 1px solid rgba(0,0,0,.2); }
+	.note { display: flex; gap: 7px; font-size: 10.5px; line-height: 16px; color: rgba(110,110,115,.85); background: rgba(0,0,0,.03); border-radius: 8px; padding: 8px 9px; margin-bottom: 16px; }
+	.add-foot { display: flex; justify-content: flex-end; gap: 8px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+	<defs>
+		<symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h3l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></symbol>
+		<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+		<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/></symbol>
+		<symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+		<symbol id="i-chev-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+		<symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.4"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.4"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.4"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.4"/></symbol>
+		<symbol id="i-workflow" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6" height="6" rx="1.5"/><rect x="14.5" y="14.5" width="6" height="6" rx="1.5"/><path d="M6.5 9.5v5a3 3 0 0 0 3 3h5"/></symbol>
+		<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.08A1.7 1.7 0 0 0 21 10.6h.09a2 2 0 1 1 0 4H21a1.7 1.7 0 0 0-1.6 1.03z"/></symbol>
+		<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+		<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+		<symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M15 4.5v15"/></symbol>
+		<symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+		<symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+	</defs>
+</svg>
+
+<div class="page">
+	<div class="page-head">
+		<p class="eyebrow">Milo · 会话与项目</p>
+		<h1>项目化会话管理：三种侧栏结构</h1>
+		<p class="sub">三种方案共用同一个项目注册表和 API，差别只在侧栏如何暴露“项目”。截图基于当前应用的配色、字号、间距与圆角；会话内容为示意数据。</p>
+	</div>
+
+	<!-- ================= A ================= -->
+	<section class="card">
+		<div class="card-head">
+			<h2>方案 A · 顶部项目切换器 + 单项目列表</h2>
+			<span class="pill">轻</span>
+		</div>
+		<p class="card-note">侧栏只显示当前项目的会话，切换项目走顶部菜单。适合“一次只在一个仓库里工作”，侧栏最安静。</p>
+		<div class="shot" id="shot-a">
+			<aside class="rail">
+				<div class="rail-head">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M1.76 10.26a10.6 10.6 0 0 1 20.48 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+						<rect x="0.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<rect x="19.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<circle cx="12" cy="13" r="9" fill="currentColor"/>
+						<rect x="8.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+						<rect x="13.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+					</svg>
+					<span class="brand">Milo</span>
+					<span class="head-spacer"></span>
+					<button class="icon-btn" aria-label="搜索"><svg class="i"><use href="#i-search"/></svg></button>
+				</div>
+
+				<button class="project-switch">
+					<svg class="i sm folder"><use href="#i-folder"/></svg>
+					<span class="name">pi</span>
+					<span class="count">38</span>
+					<svg class="i xs chev"><use href="#i-chev-down"/></svg>
+				</button>
+
+				<div class="rail-actions">
+					<button class="action"><svg class="i plus"><use href="#i-plus"/></svg><span class="label">新建任务</span><kbd>⌘N</kbd></button>
+					<button class="action"><svg class="i"><use href="#i-workflow"/></svg><span class="label">自动化任务</span></button>
+				</div>
+
+				<nav class="sessions">
+					<div class="group-label"><span class="label">今天</span><span class="n">4</span></div>
+					<div class="sess active"><span class="run-dot"></span><span class="title">会话管理按项目分组</span><span class="time">刚刚</span></div>
+					<div class="sess"><span class="title">修复登录接口超时</span><span class="time">2 分钟前</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">梳理自动任务的重试策略</span><span class="time">1 小时前</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">内核事件投影的空白回合</span><span class="time">3 小时前</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="group-label"><span class="label">昨天</span><span class="n">3</span></div>
+					<div class="sess"><span class="title">整理 MCP 服务器配置</span><span class="time">昨天</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">把审批策略写入项目设置</span><span class="time">昨天</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">桌面端窗口标题与工作区</span><span class="time">昨天</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="group-label"><span class="label">更早</span><span class="n">31</span></div>
+					<div class="sess"><span class="title">会话导出文件名</span><span class="time">12/09</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">SSE 重连后的快照合并</span><span class="time">12/08</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">模型下拉的分组顺序</span><span class="time">12/07</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+				</nav>
+
+				<div class="rail-foot">
+					<button class="action"><svg class="i"><use href="#i-settings"/></svg><span class="label">系统设置</span></button>
+				</div>
+			</aside>
+			<main class="island">
+				<header class="toolbar">
+					<button class="icon-btn"><svg class="i"><use href="#i-plus"/></svg></button>
+					<span class="title">会话管理按项目分组</span>
+					<span class="right"><button class="icon-btn"><svg class="i"><use href="#i-panel"/></svg></button></span>
+				</header>
+				<div class="island-body">
+					<div class="thread">
+						<div class="user-bubble">现在换项目就要重新找会话，能不能按项目分开，新增的也直接建在对应项目里？</div>
+						<div class="turn">
+							<div class="turn-head">
+								<svg class="bot" viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M1.76 10.26a10.6 10.6 0 0 1 20.48 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+									<rect x="0.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+									<rect x="19.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+									<circle cx="12" cy="13" r="9" fill="currentColor"/>
+									<rect x="8.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#fff"/>
+									<rect x="13.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#fff"/>
+								</svg>
+								<span>Milo</span>
+							</div>
+							<div class="prose">
+								<p>可以。会话文件本来就按工作目录存在 <code>~/.milo/agent/sessions/</code> 下，现在只是列表只读当前目录。改成按“项目”注册后：</p>
+								<ul>
+									<li>每个项目保存自己的路径与会话，换项目不再丢历史；</li>
+									<li>新建任务默认落在当前项目，也可以设为全局默认工作空间；</li>
+									<li>侧栏按项目过滤，项目之间一键切换。</li>
+								</ul>
+							</div>
+							<div class="tool-row">
+								<svg class="i sm"><use href="#i-terminal"/></svg>
+								<span>read src/server/session-host.ts</span>
+								<svg class="i sm check"><use href="#i-check"/></svg>
+							</div>
+						</div>
+					</div>
+				</div>
+				<div class="composer-wrap">
+					<div class="composer">
+						<div class="placeholder">继续输入，或按 ⌘K 切换项目…</div>
+						<div class="bar">
+							<span class="chip"><svg class="i xs"><use href="#i-folder"/></svg>pi</span>
+							<span class="chip">Claude Opus 4.5</span>
+							<span class="send"><svg class="i sm"><use href="#i-arrow-up"/></svg></span>
+						</div>
+					</div>
+				</div>
+			</main>
+		</div>
+	</section>
+
+	<!-- ================= B ================= -->
+	<section class="card">
+		<div class="card-head">
+			<h2>方案 B · 全部项目手风琴</h2>
+			<span class="pill">全</span>
+		</div>
+		<p class="card-note">所有项目及其会话同时可见，按项目折叠；不切项目也能直接点开任意历史。适合项目多、经常来回跳。</p>
+		<div class="shot" id="shot-b">
+			<aside class="rail">
+				<div class="rail-head">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M1.76 10.26a10.6 10.6 0 0 1 20.48 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+						<rect x="0.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<rect x="19.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<circle cx="12" cy="13" r="9" fill="currentColor"/>
+						<rect x="8.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+						<rect x="13.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+					</svg>
+					<span class="brand">Milo</span>
+					<span class="head-spacer"></span>
+					<button class="icon-btn" aria-label="搜索"><svg class="i"><use href="#i-search"/></svg></button>
+				</div>
+
+				<div class="rail-actions">
+					<button class="action"><svg class="i plus"><use href="#i-plus"/></svg><span class="label">新建任务</span><kbd>⌘N</kbd></button>
+					<button class="action"><svg class="i"><use href="#i-workflow"/></svg><span class="label">自动化任务</span></button>
+				</div>
+
+				<nav class="sessions">
+					<div class="proj-group">
+						<div class="proj-head">
+							<svg class="i xs chev"><use href="#i-chev-down"/></svg>
+							<svg class="i sm folder"><use href="#i-folder"/></svg>
+							<span class="name">pi</span><span class="n">38</span>
+							<span class="grow"></span>
+							<span class="add"><svg class="i xs"><use href="#i-plus"/></svg></span>
+						</div>
+						<div class="proj-sessions">
+							<div class="sess active"><span class="run-dot"></span><span class="title">会话管理按项目分组</span><span class="time">刚刚</span></div>
+							<div class="sess"><span class="title">修复登录接口超时</span><span class="time">2 分钟前</span></div>
+							<div class="sess"><span class="title">梳理自动任务的重试策略</span><span class="time">1 小时前</span></div>
+							<div class="sess"><span class="title">内核事件投影的空白回合</span><span class="time">3 小时前</span></div>
+							<div class="see-all">查看全部 38 条</div>
+						</div>
+					</div>
+
+					<div class="proj-group">
+						<div class="proj-head">
+							<svg class="i xs chev"><use href="#i-chev-down"/></svg>
+							<svg class="i sm folder"><use href="#i-folder"/></svg>
+							<span class="name">milo-web</span><span class="n">12</span>
+							<span class="grow"></span>
+							<span class="add"><svg class="i xs"><use href="#i-plus"/></svg></span>
+						</div>
+						<div class="proj-sessions">
+							<div class="sess"><span class="title">侧栏项目切换器的动效</span><span class="time">昨天</span></div>
+							<div class="sess"><span class="title">设置页新增工作空间标签</span><span class="time">昨天</span></div>
+						</div>
+					</div>
+
+					<div class="proj-group">
+						<div class="proj-head">
+							<svg class="i xs chev"><use href="#i-chev-right"/></svg>
+							<svg class="i sm folder"><use href="#i-folder"/></svg>
+							<span class="name">p4</span><span class="n">5</span>
+							<span class="grow"></span>
+							<span class="add"><svg class="i xs"><use href="#i-plus"/></svg></span>
+						</div>
+					</div>
+
+					<div class="proj-group">
+						<div class="proj-head unregistered">
+							<svg class="i xs chev"><use href="#i-chev-right"/></svg>
+							<svg class="i sm folder"><use href="#i-folder"/></svg>
+							<span class="name">未加入的目录</span><span class="n">3</span>
+							<span class="grow"></span>
+						</div>
+					</div>
+				</nav>
+
+				<div class="rail-foot">
+					<button class="action"><svg class="i"><use href="#i-settings"/></svg><span class="label">系统设置</span></button>
+				</div>
+			</aside>
+			<main class="island">
+				<header class="toolbar">
+					<button class="icon-btn"><svg class="i"><use href="#i-plus"/></svg></button>
+					<span class="title">会话管理按项目分组</span>
+					<span class="right"><button class="icon-btn"><svg class="i"><use href="#i-panel"/></svg></button></span>
+				</header>
+				<div class="island-body">
+					<div class="thread">
+						<div class="user-bubble">现在换项目就要重新找会话，能不能按项目分开，新增的也直接建在对应项目里？</div>
+						<div class="turn">
+							<div class="turn-head">
+								<svg class="bot" viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M1.76 10.26a10.6 10.6 0 0 1 20.48 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+									<rect x="0.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+									<rect x="19.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+									<circle cx="12" cy="13" r="9" fill="currentColor"/>
+									<rect x="8.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#fff"/>
+									<rect x="13.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#fff"/>
+								</svg>
+								<span>Milo</span>
+							</div>
+							<div class="prose">
+								<p>可以。会话文件本来就按工作目录存在 <code>~/.milo/agent/sessions/</code> 下，现在只是列表只读当前目录。改成按“项目”注册后：</p>
+								<ul>
+									<li>每个项目保存自己的路径与会话，换项目不再丢历史；</li>
+									<li>新建任务默认落在当前项目，也可以设为全局默认工作空间；</li>
+									<li>侧栏按项目过滤，项目之间一键切换。</li>
+								</ul>
+							</div>
+							<div class="tool-row">
+								<svg class="i sm"><use href="#i-terminal"/></svg>
+								<span>read src/server/session-host.ts</span>
+								<svg class="i sm check"><use href="#i-check"/></svg>
+							</div>
+						</div>
+					</div>
+				</div>
+				<div class="composer-wrap">
+					<div class="composer">
+						<div class="placeholder">继续输入，或按 ⌘K 切换项目…</div>
+						<div class="bar">
+							<span class="chip"><svg class="i xs"><use href="#i-folder"/></svg>pi</span>
+							<span class="chip">Claude Opus 4.5</span>
+							<span class="send"><svg class="i sm"><use href="#i-arrow-up"/></svg></span>
+						</div>
+					</div>
+				</div>
+			</main>
+		</div>
+	</section>
+
+	<!-- ================= C ================= -->
+	<section class="card">
+		<div class="card-head">
+			<h2>方案 C · 切换器 + 单项目 / 全部切换</h2>
+			<span class="pill blue">推荐</span>
+		</div>
+		<p class="card-note">一个分段控件同时决定“新建任务落在哪”和“列表看什么”。单项目模式保留日期分组；点右侧网格切到全部项目，按项目分组浏览。</p>
+		<div class="shot" id="shot-c1">
+			<aside class="rail">
+				<div class="rail-head">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M1.76 10.26a10.6 10.6 0 0 1 20.48 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+						<rect x="0.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<rect x="19.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<circle cx="12" cy="13" r="9" fill="currentColor"/>
+						<rect x="8.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+						<rect x="13.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+					</svg>
+					<span class="brand">Milo</span>
+					<span class="head-spacer"></span>
+					<button class="icon-btn" aria-label="搜索"><svg class="i"><use href="#i-search"/></svg></button>
+				</div>
+
+				<div class="scope" data-mode="project">
+					<button class="scope-main">
+						<svg class="i sm" style="color:var(--muted)"><use href="#i-folder"/></svg>
+						<span class="name">pi</span>
+						<span class="count">38</span>
+						<svg class="i xs chev" style="color:rgba(110,110,115,.7)"><use href="#i-chev-down"/></svg>
+					</button>
+					<button class="scope-all" aria-label="全部项目"><svg class="i sm"><use href="#i-grid"/></svg></button>
+				</div>
+
+				<div class="rail-actions">
+					<button class="action"><svg class="i plus"><use href="#i-plus"/></svg><span class="label">新建任务</span><kbd>⌘N</kbd></button>
+					<button class="action"><svg class="i"><use href="#i-workflow"/></svg><span class="label">自动化任务</span></button>
+				</div>
+
+				<nav class="sessions">
+					<div class="group-label"><span class="label">今天</span><span class="n">4</span></div>
+					<div class="sess active"><span class="run-dot"></span><span class="title">会话管理按项目分组</span><span class="time">刚刚</span></div>
+					<div class="sess"><span class="title">修复登录接口超时</span><span class="time">2 分钟前</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">梳理自动任务的重试策略</span><span class="time">1 小时前</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">内核事件投影的空白回合</span><span class="time">3 小时前</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="group-label"><span class="label">昨天</span><span class="n">3</span></div>
+					<div class="sess"><span class="title">整理 MCP 服务器配置</span><span class="time">昨天</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">把审批策略写入项目设置</span><span class="time">昨天</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">桌面端窗口标题与工作区</span><span class="time">昨天</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="group-label"><span class="label">更早</span><span class="n">31</span></div>
+					<div class="sess"><span class="title">会话导出文件名</span><span class="time">12/09</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">SSE 重连后的快照合并</span><span class="time">12/08</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+					<div class="sess"><span class="title">模型下拉的分组顺序</span><span class="time">12/07</span><span class="more"><svg class="i sm"><use href="#i-more"/></svg></span></div>
+				</nav>
+
+				<div class="rail-foot">
+					<button class="action"><svg class="i"><use href="#i-settings"/></svg><span class="label">系统设置</span></button>
+				</div>
+			</aside>
+			<main class="island">
+				<header class="toolbar">
+					<button class="icon-btn"><svg class="i"><use href="#i-plus"/></svg></button>
+					<span class="title">会话管理按项目分组</span>
+					<span class="right"><button class="icon-btn"><svg class="i"><use href="#i-panel"/></svg></button></span>
+				</header>
+				<div class="island-body">
+					<div class="thread">
+						<div class="user-bubble">现在换项目就要重新找会话，能不能按项目分开，新增的也直接建在对应项目里？</div>
+						<div class="turn">
+							<div class="turn-head">
+								<svg class="bot" viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M1.76 10.26a10.6 10.6 0 0 1 20.48 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+									<rect x="0.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+									<rect x="19.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+									<circle cx="12" cy="13" r="9" fill="currentColor"/>
+									<rect x="8.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#fff"/>
+									<rect x="13.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#fff"/>
+								</svg>
+								<span>Milo</span>
+							</div>
+							<div class="prose">
+								<p>可以。会话文件本来就按工作目录存在 <code>~/.milo/agent/sessions/</code> 下，现在只是列表只读当前目录。改成按“项目”注册后：</p>
+								<ul>
+									<li>每个项目保存自己的路径与会话，换项目不再丢历史；</li>
+									<li>新建任务默认落在当前项目，也可以设为全局默认工作空间；</li>
+									<li>侧栏按项目过滤，项目之间一键切换。</li>
+								</ul>
+							</div>
+							<div class="tool-row">
+								<svg class="i sm"><use href="#i-terminal"/></svg>
+								<span>read src/server/session-host.ts</span>
+								<svg class="i sm check"><use href="#i-check"/></svg>
+							</div>
+						</div>
+					</div>
+				</div>
+				<div class="composer-wrap">
+					<div class="composer">
+						<div class="placeholder">继续输入，或按 ⌘K 切换项目…</div>
+						<div class="bar">
+							<span class="chip"><svg class="i xs"><use href="#i-folder"/></svg>pi</span>
+							<span class="chip">Claude Opus 4.5</span>
+							<span class="send"><svg class="i sm"><use href="#i-arrow-up"/></svg></span>
+						</div>
+					</div>
+				</div>
+			</main>
+		</div>
+
+		<div style="height:20px"></div>
+		<p class="card-note">同一个控件的“全部项目”状态：项目名变淡，网格按钮点亮；列表改为项目分组，当前项目默认展开。</p>
+		<div class="shot" id="shot-c2">
+			<aside class="rail">
+				<div class="rail-head">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M1.76 10.26a10.6 10.6 0 0 1 20.48 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+						<rect x="0.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<rect x="19.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<circle cx="12" cy="13" r="9" fill="currentColor"/>
+						<rect x="8.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+						<rect x="13.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+					</svg>
+					<span class="brand">Milo</span>
+					<span class="head-spacer"></span>
+					<button class="icon-btn" aria-label="搜索"><svg class="i"><use href="#i-search"/></svg></button>
+				</div>
+
+				<div class="scope" data-mode="all">
+					<button class="scope-main">
+						<svg class="i sm" style="color:var(--muted)"><use href="#i-folder"/></svg>
+						<span class="name">全部项目</span>
+						<span class="count">56</span>
+						<svg class="i xs chev" style="color:rgba(110,110,115,.55)"><use href="#i-chev-down"/></svg>
+					</button>
+					<button class="scope-all" aria-label="全部项目"><svg class="i sm"><use href="#i-grid"/></svg></button>
+				</div>
+
+				<div class="rail-actions">
+					<button class="action"><svg class="i plus"><use href="#i-plus"/></svg><span class="label">新建任务</span><kbd>⌘N</kbd></button>
+					<button class="action"><svg class="i"><use href="#i-workflow"/></svg><span class="label">自动化任务</span></button>
+				</div>
+
+				<nav class="sessions">
+					<div class="proj-group">
+						<div class="proj-head">
+							<svg class="i xs chev"><use href="#i-chev-down"/></svg>
+							<svg class="i sm folder"><use href="#i-folder"/></svg>
+							<span class="name">pi</span><span class="n">38</span>
+							<span class="grow"></span>
+							<span class="add"><svg class="i xs"><use href="#i-plus"/></svg></span>
+						</div>
+						<div class="proj-sessions">
+							<div class="sess active"><span class="run-dot"></span><span class="title">会话管理按项目分组</span><span class="time">刚刚</span></div>
+							<div class="sess"><span class="title">修复登录接口超时</span><span class="time">2 分钟前</span></div>
+							<div class="sess"><span class="title">梳理自动任务的重试策略</span><span class="time">1 小时前</span></div>
+							<div class="see-all">查看全部 38 条</div>
+						</div>
+					</div>
+
+					<div class="proj-group">
+						<div class="proj-head">
+							<svg class="i xs chev"><use href="#i-chev-down"/></svg>
+							<svg class="i sm folder"><use href="#i-folder"/></svg>
+							<span class="name">milo-web</span><span class="n">12</span>
+							<span class="grow"></span>
+							<span class="add"><svg class="i xs"><use href="#i-plus"/></svg></span>
+						</div>
+						<div class="proj-sessions">
+							<div class="sess"><span class="title">侧栏项目切换器的动效</span><span class="time">昨天</span></div>
+							<div class="sess"><span class="title">设置页新增工作空间标签</span><span class="time">昨天</span></div>
+						</div>
+					</div>
+
+					<div class="proj-group">
+						<div class="proj-head">
+							<svg class="i xs chev"><use href="#i-chev-right"/></svg>
+							<svg class="i sm folder"><use href="#i-folder"/></svg>
+							<span class="name">p4</span><span class="n">5</span>
+							<span class="grow"></span>
+							<span class="add"><svg class="i xs"><use href="#i-plus"/></svg></span>
+						</div>
+					</div>
+
+					<div class="proj-group">
+						<div class="proj-head unregistered">
+							<svg class="i xs chev"><use href="#i-chev-right"/></svg>
+							<svg class="i sm folder"><use href="#i-folder"/></svg>
+							<span class="name">未加入的目录</span><span class="n">3</span>
+							<span class="grow"></span>
+						</div>
+					</div>
+				</nav>
+
+				<div class="rail-foot">
+					<button class="action"><svg class="i"><use href="#i-settings"/></svg><span class="label">系统设置</span></button>
+				</div>
+			</aside>
+			<main class="island">
+				<header class="toolbar">
+					<button class="icon-btn"><svg class="i"><use href="#i-plus"/></svg></button>
+					<span class="title">会话管理按项目分组</span>
+					<span class="right"><button class="icon-btn"><svg class="i"><use href="#i-panel"/></svg></button></span>
+				</header>
+				<div class="island-body">
+					<div class="thread">
+						<div class="user-bubble">现在换项目就要重新找会话，能不能按项目分开，新增的也直接建在对应项目里？</div>
+						<div class="turn">
+							<div class="turn-head">
+								<svg class="bot" viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M1.76 10.26a10.6 10.6 0 0 1 20.48 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+									<rect x="0.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+									<rect x="19.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+									<circle cx="12" cy="13" r="9" fill="currentColor"/>
+									<rect x="8.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#fff"/>
+									<rect x="13.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#fff"/>
+								</svg>
+								<span>Milo</span>
+							</div>
+							<div class="prose">
+								<p>可以。会话文件本来就按工作目录存在 <code>~/.milo/agent/sessions/</code> 下，现在只是列表只读当前目录。改成按“项目”注册后：</p>
+								<ul>
+									<li>每个项目保存自己的路径与会话，换项目不再丢历史；</li>
+									<li>新建任务默认落在当前项目，也可以设为全局默认工作空间；</li>
+									<li>侧栏按项目过滤，项目之间一键切换。</li>
+								</ul>
+							</div>
+							<div class="tool-row">
+								<svg class="i sm"><use href="#i-terminal"/></svg>
+								<span>read src/server/session-host.ts</span>
+								<svg class="i sm check"><use href="#i-check"/></svg>
+							</div>
+						</div>
+					</div>
+				</div>
+				<div class="composer-wrap">
+					<div class="composer">
+						<div class="placeholder">在“全部项目”下新建，会落在默认工作空间…</div>
+						<div class="bar">
+							<span class="chip"><svg class="i xs"><use href="#i-folder"/></svg>全部项目</span>
+							<span class="chip">Claude Opus 4.5</span>
+							<span class="send"><svg class="i sm"><use href="#i-arrow-up"/></svg></span>
+						</div>
+					</div>
+				</div>
+			</main>
+		</div>
+	</section>
+
+	<!-- ================= SETTINGS ================= -->
+	<section class="card">
+		<div class="card-head">
+			<h2>设置页 · 工作空间管理</h2>
+			<span class="pill">控制台</span>
+		</div>
+		<p class="card-note">配置默认工作空间、增删项目、重命名、置顶、从最近会话补录目录。删除项目只移出列表，不删会话。</p>
+		<div class="shot settings" id="shot-settings">
+			<aside class="rail">
+				<div class="rail-head">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M1.76 10.26a10.6 10.6 0 0 1 20.48 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+						<rect x="0.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<rect x="19.8" y="9.4" width="3.4" height="6.8" rx="1.7" fill="currentColor"/>
+						<circle cx="12" cy="13" r="9" fill="currentColor"/>
+						<rect x="8.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+						<rect x="13.2" y="10.8" width="2.6" height="5.2" rx="1.3" fill="#e8e8ea"/>
+					</svg>
+					<span class="brand">Milo</span>
+					<span class="head-spacer"></span>
+					<button class="icon-btn"><svg class="i"><use href="#i-search"/></svg></button>
+				</div>
+				<div class="scope" data-mode="project">
+					<button class="scope-main">
+						<svg class="i sm" style="color:var(--muted)"><use href="#i-folder"/></svg>
+						<span class="name">pi</span><span class="count">38</span>
+						<svg class="i xs chev" style="color:rgba(110,110,115,.7)"><use href="#i-chev-down"/></svg>
+					</button>
+					<button class="scope-all"><svg class="i sm"><use href="#i-grid"/></svg></button>
+				</div>
+				<div class="rail-actions">
+					<button class="action"><svg class="i plus"><use href="#i-plus"/></svg><span class="label">新建任务</span><kbd>⌘N</kbd></button>
+					<button class="action"><svg class="i"><use href="#i-workflow"/></svg><span class="label">自动化任务</span></button>
+				</div>
+				<nav class="sessions">
+					<div class="group-label"><span class="label">今天</span></div>
+					<div class="sess active"><span class="run-dot"></span><span class="title">会话管理按项目分组</span><span class="time">刚刚</span></div>
+					<div class="sess"><span class="title">修复登录接口超时</span><span class="time">2 分钟前</span></div>
+					<div class="sess"><span class="title">梳理自动任务的重试策略</span><span class="time">1 小时前</span></div>
+				</nav>
+				<div class="rail-foot"><button class="action"><svg class="i"><use href="#i-settings"/></svg><span class="label">系统设置</span></button></div>
+			</aside>
+			<main class="island">
+				<header class="toolbar">
+					<button class="icon-btn"><svg class="i"><use href="#i-plus"/></svg></button>
+					<span class="title">会话管理按项目分组</span>
+				</header>
+				<div class="island-body"><div class="thread"></div></div>
+			</main>
+			<div class="dim"></div>
+			<div class="dialog">
+				<aside class="dlg-nav">
+					<h3>系统设置</h3>
+					<div class="hint">外观、模型与工作空间</div>
+					<div class="nav-item"><svg class="i"><use href="#i-grid"/></svg>主题</div>
+					<div class="nav-item"><svg class="i"><use href="#i-terminal"/></svg>模型</div>
+					<div class="nav-item active"><svg class="i"><use href="#i-folder"/></svg>工作空间</div>
+					<div class="foot">Milo · 本机设置</div>
+				</aside>
+				<div class="dlg-main">
+					<div class="dlg-head">
+						<div>
+							<div class="t">工作空间</div>
+							<div class="d">设置新会话的默认目录，并管理侧栏里出现的项目。</div>
+						</div>
+						<div class="close"><svg class="i sm"><use href="#i-plus" transform="rotate(45 12 12)"/></svg></div>
+					</div>
+					<div class="dlg-body">
+						<div class="default-card">
+							<div class="lbl">默认工作空间</div>
+							<div class="sel">
+								<svg class="i sm folder"><use href="#i-folder"/></svg>
+								<span class="name">pi</span>
+								<span class="path">D:/workspace/pi</span>
+								<svg class="i xs" style="color:rgba(110,110,115,.6)"><use href="#i-chev-down"/></svg>
+							</div>
+							<div class="hint">启动时默认选中这里；“全部项目”下新建的任务也落在这个目录。</div>
+						</div>
+
+						<div class="list-head">
+							<span>工作空间</span><span>会话</span><span>最近使用</span><span>默认</span><span></span>
+						</div>
+
+						<div class="proj-row">
+							<div class="who">
+								<div class="nm"><svg class="i sm folder"><use href="#i-folder"/></svg>pi <span class="badge">当前</span></div>
+								<div class="pth">D:/workspace/pi</div>
+							</div>
+							<div class="num">38</div>
+							<div class="num">2 分钟前</div>
+							<div class="radio on"></div>
+							<div class="row-actions"><svg class="i sm"><use href="#i-more"/></svg></div>
+						</div>
+
+						<div class="proj-row">
+							<div class="who">
+								<div class="nm"><svg class="i sm folder"><use href="#i-folder"/></svg>milo-web</div>
+								<div class="pth">D:/workspace/pi/apps/milo-web</div>
+							</div>
+							<div class="num">12</div>
+							<div class="num">昨天</div>
+							<div class="radio"></div>
+							<div class="row-actions"><svg class="i sm"><use href="#i-more"/></svg></div>
+						</div>
+
+						<div class="proj-row">
+							<div class="who">
+								<div class="nm"><svg class="i sm folder"><use href="#i-folder"/></svg>p4</div>
+								<div class="pth">D:/workspace/pi/apps/p4</div>
+							</div>
+							<div class="num">5</div>
+							<div class="num">3 天前</div>
+							<div class="radio"></div>
+							<div class="row-actions"><svg class="i sm"><use href="#i-more"/></svg></div>
+						</div>
+
+						<div class="proj-row" style="opacity:.72">
+							<div class="who">
+								<div class="nm"><svg class="i sm folder"><use href="#i-folder"/></svg>docs-notes</div>
+								<div class="pth">C:/Users/Administrator/Documents/notes</div>
+							</div>
+							<div class="num">3</div>
+							<div class="num">上周</div>
+							<div class="radio"></div>
+							<div class="row-actions"><svg class="i sm"><use href="#i-more"/></svg></div>
+						</div>
+
+						<div class="dlg-foot">
+							<button class="btn primary"><svg class="i xs"><use href="#i-plus"/></svg>添加目录</button>
+							<button class="btn">从最近会话添加</button>
+							<span style="flex:1"></span>
+							<span style="font-size:10.5px;color:rgba(110,110,115,.7)">移除项目不会删除会话文件</span>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!-- ================= DETAILS ================= -->
+	<section class="card">
+		<div class="card-head">
+			<h2>组件细节 · 项目菜单与添加流程</h2>
+			<span class="pill">交互</span>
+		</div>
+		<p class="card-note">左：切换器菜单，带会话数、默认标记与会话分组入口。右：添加目录，桌面端可直接调系统目录选择器。</p>
+		<div class="shot details" id="shot-details">
+			<div class="menu">
+				<div class="m-head">工作空间</div>
+				<div class="m-item active">
+					<svg class="i sm" style="color:var(--muted)"><use href="#i-folder"/></svg>
+					<span class="name">pi</span><span class="n">38</span><span class="badge">默认</span>
+					<svg class="i xs check"><use href="#i-check"/></svg>
+				</div>
+				<div class="m-item">
+					<svg class="i sm" style="color:var(--muted)"><use href="#i-folder"/></svg>
+					<span class="name">milo-web</span><span class="n">12</span>
+				</div>
+				<div class="m-item">
+					<svg class="i sm" style="color:var(--muted)"><use href="#i-folder"/></svg>
+					<span class="name">p4</span><span class="n">5</span>
+				</div>
+				<div class="m-item">
+					<svg class="i sm" style="color:var(--muted)"><use href="#i-folder"/></svg>
+					<span class="name">docs-notes</span><span class="n">3</span>
+				</div>
+				<div class="sep"></div>
+				<div class="m-item">
+					<svg class="i sm grid"><use href="#i-grid"/></svg>
+					<span class="name">全部项目</span><span class="n">56</span>
+				</div>
+				<div class="m-item">
+					<svg class="i sm" style="color:var(--muted)"><use href="#i-plus"/></svg>
+					<span class="name">添加项目…</span>
+				</div>
+				<div class="m-item">
+					<svg class="i sm" style="color:var(--muted)"><use href="#i-settings"/></svg>
+					<span class="name">管理工作空间…</span>
+				</div>
+			</div>
+
+			<div class="add-dialog">
+				<h4>添加工作空间</h4>
+				<p class="sub2">该目录下的历史会话会出现在侧栏，新建任务也会落在这里。</p>
+				<div class="field">
+					<label>目录</label>
+					<div class="input">
+						<svg class="i sm" style="color:var(--muted)"><use href="#i-folder"/></svg>
+						<span>D:/workspace/pi/apps/p4</span>
+						<span class="browse">浏览…</span>
+					</div>
+				</div>
+				<div class="field">
+					<label>名称</label>
+					<div class="input plain">p4</div>
+				</div>
+				<div class="checkline"><span class="checkbox"></span>设为默认工作空间</div>
+				<div class="note">
+					<svg class="i xs" style="margin-top:2px;color:var(--muted)"><use href="#i-folder"/></svg>
+					<span>路径必须存在且是目录。Windows 下 <b style="font-weight:500">D:\work</b> 与 <b style="font-weight:500">D:/work</b> 视为同一个项目。</span>
+				</div>
+				<div class="add-foot">
+					<button class="btn ghost">取消</button>
+					<button class="btn primary">添加</button>
+				</div>
+			</div>
+		</div>
+	</section>
+</div>
+</body>
+</html>

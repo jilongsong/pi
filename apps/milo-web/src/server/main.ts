@@ -6,9 +6,11 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { parseBrowserContextPayload } from "agent-browser";
 import {
+	addProjectRequestSchema,
 	approvalDecisionSchema,
 	compactRequestSchema,
 	createProviderRequestSchema,
+	createSessionRequestSchema,
 	editMessageRequestSchema,
 	forkRequestSchema,
 	fullAccessRequestSchema,
@@ -18,10 +20,12 @@ import {
 	navigateRequestSchema,
 	promptRequestSchema,
 	providerApiKeyRequestSchema,
+	removeProjectRequestSchema,
 	renameRequestSchema,
 	setModelRequestSchema,
 	setThinkingRequestSchema,
 	trustRequestSchema,
+	updateProjectRequestSchema,
 } from "../contract/api.ts";
 import {
 	automationInputSchema,
@@ -94,9 +98,10 @@ app.use("*", async (c, next) => {
 });
 
 async function currentSession(): Promise<HostedSession> {
-	if (host.currentId) {
+	const id = host.currentId ?? host.lastSessionId;
+	if (id) {
 		try {
-			return await host.open(host.currentId);
+			return await host.open(id);
 		} catch {
 			// The current session was deleted or its file is gone; start fresh.
 		}
@@ -108,25 +113,51 @@ async function currentSession(): Promise<HostedSession> {
 
 app.get("/api/v1/sessions", async (c) => c.json(await host.list()));
 
-// Workspace: the cwd every new session is created under.
-app.get("/api/v1/workspace", (c) => c.json({ cwd: host.cwd }));
+// Projects: the directories the sidebar lists. The default decides where a new
+// session goes when the page does not name one.
+app.get("/api/v1/projects", async (c) => c.json(await host.projects()));
 
-app.post("/api/v1/workspace", async (c) => {
-	const body = (await c.req.json().catch(() => ({}))) as { cwd?: unknown };
-	if (typeof body.cwd !== "string" || body.cwd.trim().length === 0) {
-		return c.json({ error: "请提供工作区路径" }, 400);
-	}
+app.post("/api/v1/projects", async (c) => {
+	const parsed = addProjectRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
 	try {
-		const hosted = await host.switchCwd(body.cwd.trim());
-		return c.json(hosted.snapshot());
+		await host.addProject(parsed.data);
+		return c.json(await host.projects());
 	} catch (error) {
 		return c.json({ error: errorMessage(error) }, 400);
 	}
 });
 
-app.post("/api/v1/sessions", async (c) => {
+app.patch("/api/v1/projects", async (c) => {
+	const parsed = updateProjectRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
 	try {
-		return c.json((await host.create()).snapshot(), 201);
+		await host.updateProject(parsed.data);
+		return c.json(await host.projects());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.delete("/api/v1/projects", async (c) => {
+	const parsed = removeProjectRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		await host.removeProject(parsed.data.path);
+		return c.json(await host.projects());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+// Kept for clients that only need the effective default directory.
+app.get("/api/v1/workspace", (c) => c.json({ cwd: host.cwd, defaultPath: host.defaultPath }));
+
+app.post("/api/v1/sessions", async (c) => {
+	const parsed = createSessionRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		return c.json((await host.create(parsed.data.projectPath)).snapshot(), 201);
 	} catch (error) {
 		return c.json({ error: errorMessage(error) }, 400);
 	}

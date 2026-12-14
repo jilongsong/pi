@@ -6,6 +6,7 @@ import {
 	createSession,
 	deleteSession,
 	exportUrl,
+	fetchProjects,
 	fetchSessions,
 	forkSession,
 	openSession,
@@ -15,7 +16,9 @@ import { useStore } from "../store.ts";
 
 export function useSessionActions() {
 	const load = useStore((state) => state.load);
+	const setView = useStore((state) => state.setView);
 	const setSessions = useStore((state) => state.setSessions);
+	const setProjects = useStore((state) => state.setProjects);
 	const setCurrentId = useStore((state) => state.setCurrentId);
 	const setError = useStore((state) => state.setError);
 	const [busy, setBusy] = useState(false);
@@ -29,9 +32,13 @@ export function useSessionActions() {
 				if (snapshot) {
 					load(snapshot);
 					setCurrentId(snapshot.id);
+					// Any session the user asked for owns the island, even when the
+					// automations view was on screen.
+					setView("thread");
 				}
-				const list = await fetchSessions();
+				const [list, projects] = await Promise.all([fetchSessions(), fetchProjects()]);
 				setSessions(list.sessions);
+				setProjects(projects);
 				setError(null);
 			} catch (cause) {
 				setError(cause instanceof Error ? cause.message : String(cause));
@@ -39,10 +46,10 @@ export function useSessionActions() {
 				setBusy(false);
 			}
 		},
-		[busy, load, setCurrentId, setSessions, setError],
+		[busy, load, setCurrentId, setView, setSessions, setProjects, setError],
 	);
 
-	const create = useCallback(() => run(createSession), [run]);
+	const create = useCallback((projectPath?: string) => run(() => createSession(projectPath)), [run]);
 	const open = useCallback((id: string) => run(() => openSession(id)), [run]);
 
 	const remove = useCallback(
@@ -51,8 +58,9 @@ export function useSessionActions() {
 			setBusy(true);
 			try {
 				await deleteSession(id);
-				const list = await fetchSessions();
+				const [list, projects] = await Promise.all([fetchSessions(), fetchProjects()]);
 				setSessions(list.sessions);
+				setProjects(projects);
 				setError(null);
 			} catch (cause) {
 				setError(cause instanceof Error ? cause.message : String(cause));
@@ -60,7 +68,7 @@ export function useSessionActions() {
 				setBusy(false);
 			}
 		},
-		[busy, setSessions, setError],
+		[busy, setSessions, setProjects, setError],
 	);
 
 	const rename = useCallback(
@@ -69,8 +77,9 @@ export function useSessionActions() {
 			setBusy(true);
 			try {
 				await renameSession(id, name);
-				const list = await fetchSessions();
+				const [list, projects] = await Promise.all([fetchSessions(), fetchProjects()]);
 				setSessions(list.sessions);
+				setProjects(projects);
 				setError(null);
 			} catch (cause) {
 				setError(cause instanceof Error ? cause.message : String(cause));
@@ -78,7 +87,7 @@ export function useSessionActions() {
 				setBusy(false);
 			}
 		},
-		[busy, setSessions, setError],
+		[busy, setSessions, setProjects, setError],
 	);
 
 	const fork = useCallback(

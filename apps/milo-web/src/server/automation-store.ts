@@ -18,6 +18,18 @@ const MAX_STATE_LINES = 50;
 
 type StoredIndex = { version: number; automations: Automation[] };
 
+/**
+ * One line of `state.md`, which becomes the next run's memory. It lives here
+ * because this file owns the memory file's format: the runner writes a line as
+ * each run finishes, and this store writes one when it closes a run that a
+ * previous process left behind.
+ */
+export function stateLine(run: AutomationRun): string {
+	const when = new Date(run.startedAt).toISOString();
+	const title = run.report?.title ?? run.detail ?? "未产生结论";
+	return `- ${when} ${run.status} ${title}`;
+}
+
 function readJsonLines(path: string): AutomationRun[] {
 	if (!existsSync(path)) return [];
 	let text: string;
@@ -78,6 +90,33 @@ export class AutomationStore {
 	/** Re-read from disk, for tests and for a file changed outside this process. */
 	refresh(): void {
 		this.#cache = this.load();
+	}
+
+	/**
+	 * Close the runs a previous process left mid-flight. A record still marked
+	 * `running` cannot describe anything the current process is doing, so it
+	 * becomes `aborted` with the reason and the definition stops advertising a
+	 * run that is over. Without this the list shows a spinning dot forever and
+	 * today's quota counts a run nobody is paying for.
+	 */
+	closeInterruptedRuns(now: number): Automation[] {
+		const closed: Automation[] = [];
+		for (const automation of this.list()) {
+			const latest = this.lastRun(automation.id);
+			if (!latest || (latest.status !== "running" && latest.status !== "queued")) continue;
+			const record: AutomationRun = {
+				...latest,
+				status: "aborted",
+				detail: "应用退出时这次运行没有结束。",
+				finishedAt: now,
+			};
+			this.appendRun(record);
+			this.appendState(automation.id, stateLine(record));
+			automation.lastRun = record;
+			closed.push(automation);
+		}
+		if (closed.length > 0) this.persist();
+		return closed;
 	}
 
 	/** Definitions, or an empty list when the file is missing or unreadable. */

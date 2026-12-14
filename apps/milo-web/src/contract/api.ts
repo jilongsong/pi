@@ -66,6 +66,8 @@ export const sessionSummarySchema = z.object({
 	/** Session name, else the first user message, else a placeholder. */
 	title: z.string(),
 	cwd: z.string(),
+	/** The registered project this session belongs to; its own cwd when unregistered. */
+	projectPath: z.string(),
 	messageCount: z.number(),
 	createdAt: z.number(),
 	updatedAt: z.number(),
@@ -83,6 +85,61 @@ export const sessionsResponseSchema = z.object({
 	currentId: z.string().nullable(),
 });
 export type SessionsResponse = z.infer<typeof sessionsResponseSchema>;
+
+/** A directory the sidebar lists: its sessions live in the kernel's per-cwd store. */
+export const projectSchema = z.object({
+	path: z.string(),
+	name: z.string(),
+	pinned: z.boolean(),
+	isDefault: z.boolean(),
+	sessionCount: z.number(),
+	lastUsedAt: z.number(),
+	/** True when a trust decision exists and permits project resources. */
+	trusted: z.boolean(),
+});
+export type Project = z.infer<typeof projectSchema>;
+
+export const unregisteredProjectSchema = z.object({
+	path: z.string(),
+	sessionCount: z.number(),
+	lastUsedAt: z.number(),
+});
+export type UnregisteredProject = z.infer<typeof unregisteredProjectSchema>;
+
+export const projectsResponseSchema = z.object({
+	/** Pinned first, then the default, then most recently used. */
+	projects: z.array(projectSchema),
+	/** Session directories found on disk but not in the registry. */
+	unregistered: z.array(unregisteredProjectSchema),
+	defaultPath: z.string().nullable(),
+});
+export type ProjectsResponse = z.infer<typeof projectsResponseSchema>;
+
+export const addProjectRequestSchema = z.object({
+	path: z.string().trim().min(1),
+	name: z.string().trim().min(1).max(120).optional(),
+	makeDefault: z.boolean().optional(),
+});
+export type AddProjectRequest = z.infer<typeof addProjectRequestSchema>;
+
+export const updateProjectRequestSchema = z.object({
+	path: z.string().trim().min(1),
+	name: z.string().trim().min(1).max(120).optional(),
+	pinned: z.boolean().optional(),
+	makeDefault: z.boolean().optional(),
+});
+export type UpdateProjectRequest = z.infer<typeof updateProjectRequestSchema>;
+
+export const removeProjectRequestSchema = z.object({
+	path: z.string().trim().min(1),
+});
+export type RemoveProjectRequest = z.infer<typeof removeProjectRequestSchema>;
+
+/** New sessions go to this project; omitted means the configured default. */
+export const createSessionRequestSchema = z.object({
+	projectPath: z.string().trim().min(1).optional(),
+});
+export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
 
 /** Regenerate rewinds first; the host starts the new run only after the page has the snapshot. */
 export const regenerateResponseSchema = z.object({

@@ -131,6 +131,9 @@ export class AutomationService {
 		const list = this.#deps.store.list();
 		const index = list.findIndex((automation) => automation.id === id);
 		if (index < 0) throw new Error(`找不到自动化 ${id}`);
+		// A deleted automation must not keep spending: stop what it is running,
+		// then drop the definition. The run record still lands in its history.
+		this.#deps.runner.stop(id);
 		list.splice(index, 1);
 		this.#deps.store.persist();
 		// Run history stays on disk: the sessions it points at are still there.

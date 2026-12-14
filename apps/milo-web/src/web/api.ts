@@ -8,6 +8,7 @@ import type {
 	SchedulePreviewResponse,
 } from "../contract/automations.ts";
 import type {
+	AddProjectRequest,
 	ApprovalDecision,
 	CreateProviderRequest,
 	ModelEdit,
@@ -15,11 +16,13 @@ import type {
 	ModelsResponse,
 	ModelSettingsResponse,
 	ModelSummary,
+	ProjectsResponse,
 	RegenerateResponse,
 	RemoteModel,
 	SessionSnapshot,
 	SessionsResponse,
 	TreeResponse,
+	UpdateProjectRequest,
 } from "../contract/api.ts";
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
@@ -93,16 +96,34 @@ export async function fetchSessions(): Promise<SessionsResponse> {
 	return (await request("/api/v1/sessions")).json() as Promise<SessionsResponse>;
 }
 
-export async function fetchWorkspace(): Promise<{ cwd: string }> {
-	return (await request("/api/v1/workspace")).json() as Promise<{ cwd: string }>;
+export async function fetchProjects(): Promise<ProjectsResponse> {
+	return (await request("/api/v1/projects")).json() as Promise<ProjectsResponse>;
 }
 
-export async function switchWorkspace(cwd: string): Promise<SessionSnapshot> {
-	return (await post("/api/v1/workspace", { cwd })).json() as Promise<SessionSnapshot>;
+/** Add a directory; the server returns the whole registry so counts stay consistent. */
+export async function addProject(input: AddProjectRequest): Promise<ProjectsResponse> {
+	return (await post("/api/v1/projects", input)).json() as Promise<ProjectsResponse>;
 }
 
-export async function createSession(): Promise<SessionSnapshot> {
-	return (await post("/api/v1/sessions")).json() as Promise<SessionSnapshot>;
+export async function updateProject(input: UpdateProjectRequest): Promise<ProjectsResponse> {
+	return (await request("/api/v1/projects", {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(input),
+	})).json() as Promise<ProjectsResponse>;
+}
+
+/** Remove the directory from the sidebar only; the server keeps its session files. */
+export async function removeProject(path: string): Promise<ProjectsResponse> {
+	return (await request("/api/v1/projects", {
+		method: "DELETE",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ path }),
+	})).json() as Promise<ProjectsResponse>;
+}
+
+export async function createSession(projectPath?: string): Promise<SessionSnapshot> {
+	return (await post("/api/v1/sessions", projectPath ? { projectPath } : undefined)).json() as Promise<SessionSnapshot>;
 }
 
 /** Ensure the server has a runtime for this session; it never aborts another session's run. */

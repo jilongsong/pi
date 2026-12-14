@@ -133,9 +133,8 @@ export const automationInputSchema = z.object({
 export type AutomationInput = z.infer<typeof automationInputSchema>;
 
 export const automationPatchSchema = automationInputSchema.partial().extend({
+	/** Re-enabling also clears a failure pause and re-plans from now. */
 	enabled: z.boolean().optional(),
-	/** Clears a failure pause when the user re-enables the automation. */
-	resume: z.boolean().optional(),
 });
 export type AutomationPatch = z.infer<typeof automationPatchSchema>;
 

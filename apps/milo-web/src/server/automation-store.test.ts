@@ -111,6 +111,32 @@ describe("runs", () => {
 	});
 });
 
+describe("interrupted runs", () => {
+	it("closes a run the previous process left running", () => {
+		const store = freshStore();
+		store.list().push(automation());
+		store.persist();
+		store.appendRun(run({ status: "running" }));
+		const closed = store.closeInterruptedRuns(5000);
+		assert.equal(closed.length, 1);
+		const latest = store.lastRun("a1");
+		assert.equal(latest?.status, "aborted");
+		assert.equal(latest?.finishedAt, 5000);
+		assert.match(latest?.detail ?? "", /\u5e94\u7528\u9000\u51fa/);
+		assert.equal(store.list()[0]?.lastRun?.status, "aborted");
+		assert.equal(store.readState("a1", 1).length, 1);
+		assert.equal(new AutomationStore(store.agentDir).load()[0]?.lastRun?.status, "aborted");
+	});
+
+	it("leaves a settled run alone", () => {
+		const store = freshStore();
+		store.list().push(automation());
+		store.appendRun(run({ status: "ok", finishedAt: 4000 }));
+		assert.deepEqual(store.closeInterruptedRuns(5000), []);
+		assert.equal(store.lastRun("a1")?.status, "ok");
+	});
+});
+
 describe("state", () => {
 	it("keeps the last lines and returns the newest ones", () => {
 		const store = freshStore();

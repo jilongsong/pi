@@ -20,8 +20,9 @@ import { WindowControls } from "./WindowControls.tsx";
 
 export function Workspace() {
 	const messages = useStore((state) => state.messages);
+	const view = useStore((state) => state.view);
+	const setView = useStore((state) => state.setView);
 	const { open: openSession } = useSessionActions();
-	const [view, setView] = useState<"thread" | "automations">("thread");
 	const [railOpen, setRailOpen] = useState(true);
 	const [panelOpen, setPanelOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
@@ -56,6 +57,7 @@ export function Workspace() {
 		<div className="app-canvas relative flex h-full overflow-hidden">
 			<Sidebar
 				open={railOpen}
+				view={view}
 				onOpenSettings={() => setSettingsOpen(true)}
 				onOpenAutomations={() => setView("automations")}
 			/>
@@ -66,7 +68,7 @@ export function Workspace() {
 						railOpen={railOpen}
 						onToggleRail={() => setRailOpen((value) => !value)}
 						onOpenSettings={() => setSettingsOpen(true)}
-						{...(view === "automations" ? { title: "自动化" } : {})}
+						{...(view === "automations" ? { title: "自动化", onBack: () => setView("thread") } : {})}
 					/>
 					<TrustBanner />
 

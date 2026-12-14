@@ -1,6 +1,12 @@
 // One automation run: create a session, give it the task, wait for it to settle,
 // then record the outcome. Every run gets a fresh session, so its transcript and
 // its cost belong to that run alone.
+//
+// The runner is also the only place that knows how many runs are in flight. It
+// counts from the moment a run is dispatched — before its session exists — so
+// the scheduler's slot budget matches what is actually happening, and it keys
+// runs by run id so `overlap: replace` can hold two at once without one deleting
+// the other's bookkeeping.
 import { randomUUID } from "node:crypto";
 import type {
 	Automation,
@@ -11,6 +17,7 @@ import type {
 import type { SessionSnapshot } from "../contract/api.ts";
 import type { UiBlock, UiEvent } from "../contract/events.ts";
 import type { AutomationStore } from "./automation-store.ts";
+import { stateLine } from "./automation-store.ts";
 import type { HostedSession, SessionHost } from "./session-host.ts";
 import { formatInstant } from "./schedule.ts";
 import type { AutomationRunContext } from "./tools/automation.ts";
@@ -21,13 +28,6 @@ const ACCESS_TOOLS: Record<AutomationAccess, readonly string[]> = {
 	workspace: ["write", "edit", "bash", "patch"],
 	fullAccess: [],
 };
-
-/** One line of `state.md`, which becomes the next run's memory. */
-function stateLine(run: AutomationRun): string {
-	const when = new Date(run.startedAt).toISOString();
-	const title = run.report?.title ?? run.detail ?? "未产生结论";
-	return `- ${when} ${run.status} ${title}`;
-}
 
 /** A report inferred from the final assistant message when the model skipped the tool. */
 function fallbackReport(snapshot: SessionSnapshot): AutomationReport {
@@ -65,13 +65,23 @@ function scheduleTimeZone(automation: Automation): string {
 		: Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-type SettleOutcome = { kind: "settled" } | { kind: "timeout" } | { kind: "cancelled" };
+/** How a run stopped waiting. `settled` is the only one that carries a report. */
+type SettleOutcome = { kind: "settled" } | { kind: "timeout" } | { kind: "stopped" };
+
+/** One run in flight, counted from dispatch so the slot budget is not optimistic. */
+type ActiveRun = {
+	readonly automationId: string;
+	/** Set by `stop()`; the run then ends as `aborted` instead of failed. */
+	stopped: boolean;
+	hosted: HostedSession | null;
+};
 
 export class AutomationRunner {
 	readonly #host: SessionHost;
 	readonly #store: AutomationStore;
 	readonly #now: () => number;
-	#active = new Map<string, HostedSession>();
+	/** Keyed by run id: `overlap: replace` can hold two runs for one automation. */
+	readonly #runs = new Map<string, ActiveRun>();
 
 	constructor(host: SessionHost, store: AutomationStore, now: () => number = Date.now) {
 		this.#host = host;
@@ -81,17 +91,24 @@ export class AutomationRunner {
 
 	/** True while this automation has a run in flight. */
 	running(automationId: string): boolean {
-		return this.#active.has(automationId);
+		for (const run of this.#runs.values()) {
+			if (run.automationId === automationId) return true;
+		}
+		return false;
 	}
 
 	/** Runs in flight across every automation, for the scheduler's slot budget. */
 	activeCount(): number {
-		return this.#active.size;
+		return this.#runs.size;
 	}
 
-	/** Stop the run in flight, if any. The run record is written by `run()`. */
+	/** Stop every run of this automation. Each one records itself as aborted. */
 	stop(automationId: string): void {
-		void this.#active.get(automationId)?.abort();
+		for (const run of this.#runs.values()) {
+			if (run.automationId !== automationId) continue;
+			run.stopped = true;
+			void run.hosted?.abort();
+		}
 	}
 
 	/**
@@ -104,16 +121,19 @@ export class AutomationRunner {
 		scheduledAt: number,
 		onRun?: (run: AutomationRun) => void,
 	): Promise<AutomationRun> {
-		const startedAt = this.#now();
+		const runId = randomUUID();
 		let run: AutomationRun = {
-			id: randomUUID(),
+			id: runId,
 			automationId: automation.id,
 			scheduledAt,
 			trigger,
 			status: "running",
-			startedAt,
+			startedAt: this.#now(),
 		};
 		this.#store.appendRun(run);
+
+		const active: ActiveRun = { automationId: automation.id, stopped: false, hosted: null };
+		this.#runs.set(runId, active);
 
 		let report: AutomationReport | undefined;
 		const history = this.#store.readRuns(automation.id, 200);
@@ -130,49 +150,50 @@ export class AutomationRunner {
 			},
 		};
 
-		let hosted: HostedSession;
 		try {
-			hosted = await this.#host.createBackground(automation.cwd, context);
-		} catch (error) {
-			return this.#finish(run, "failed", `无法创建工作区会话：${errorMessage(error)}`, onRun);
-		}
+			let hosted: HostedSession;
+			try {
+				hosted = await this.#host.createBackground(automation.cwd, context);
+			} catch (error) {
+				return this.#finish(run, "failed", `无法创建工作区会话：${errorMessage(error)}`, onRun);
+			}
+			active.hosted = hosted;
 
-		this.#active.set(automation.id, hosted);
-		try {
-			const name = `自动化 · ${automation.name}`;
-			hosted.session.setSessionName(name);
+			hosted.session.setSessionName(`自动化 · ${automation.name}`);
 			run = { ...run, sessionId: hosted.id };
 			this.#store.appendRun(run);
+			if (active.stopped) return this.#finish(run, "aborted", "这次运行在开始前被停止。", onRun);
 
-			const outcome = await this.#promptAndSettle(hosted, automation, scheduledAt);
+			const outcome = await this.#promptAndSettle(active, hosted, automation, scheduledAt);
 			const snapshot = hosted.snapshot();
 			const usage = snapshot.usage;
 			const finalReport = report ?? fallbackReport(snapshot);
-			const reportSource = report ? "tool" : "fallback";
-			const failed = outcome.kind !== "settled";
 			const status =
-				failed
-					? outcome.kind === "timeout"
-						? "failed"
-						: "aborted"
-					: finalReport.status === "attention"
-						? "attention"
-						: finalReport.status === "failed"
-							? "failed"
-							: "ok";
+				outcome.kind === "timeout"
+					? "failed"
+					: outcome.kind === "stopped"
+						? "aborted"
+						: finalReport.status === "attention"
+							? "attention"
+							: finalReport.status === "failed"
+								? "failed"
+								: "ok";
 			const detail =
 				outcome.kind === "timeout"
 					? `超过 ${automation.maxRunMinutes} 分钟仍未结束，已停止。`
-					: outcome.kind === "cancelled"
-						? "本次运行被停止。"
+					: outcome.kind === "stopped"
+						? "这次运行被停止。"
 						: finalReport.status === "failed"
 							? finalReport.summary
 							: undefined;
 			run = {
 				...run,
 				status,
-				report: finalReport,
-				reportSource,
+				// Only a run that ended by itself has a conclusion. A timeout or a
+				// stop reports why it ended, not what the model had said so far.
+				...(outcome.kind === "settled"
+					? { report: finalReport, reportSource: report ? "tool" : "fallback" as const }
+					: {}),
 				finishedAt: this.#now(),
 				...(usage?.cost === undefined ? {} : { cost: usage.cost }),
 				...(detail ? { detail } : {}),
@@ -184,11 +205,12 @@ export class AutomationRunner {
 		} catch (error) {
 			return this.#finish(run, "failed", errorMessage(error), onRun);
 		} finally {
-			this.#active.delete(automation.id);
+			this.#runs.delete(runId);
 		}
 	}
 
 	async #promptAndSettle(
+		active: ActiveRun,
 		hosted: HostedSession,
 		automation: Automation,
 		scheduledAt: number,
@@ -199,8 +221,9 @@ export class AutomationRunner {
 		});
 		const unsubscribe = hosted.subscribe((event: UiEvent) => {
 			// `status` false is the kernel's settled signal: retries and queued
-			// messages are finished, so no further run can follow this one.
-			if (event.kind === "status" && !event.isStreaming) settle({ kind: "settled" });
+			// messages are finished, so no further turn can follow this one.
+			if (event.kind !== "status" || event.isStreaming) return;
+			settle(active.stopped ? { kind: "stopped" } : { kind: "settled" });
 		});
 		const timer = setTimeout(() => {
 			settle({ kind: "timeout" });
@@ -208,10 +231,11 @@ export class AutomationRunner {
 		}, automation.maxRunMinutes * 60_000);
 		try {
 			await hosted.prompt(renderPrompt(automation, scheduledAt));
-			const outcome = await settled;
-			return outcome;
+			return await settled;
 		} catch (error) {
-			settle({ kind: "cancelled" });
+			// A stop aborts the turn, which can surface here as a rejected prompt.
+			// That is the user's decision, not a failure, so it is not rethrown.
+			if (active.stopped) return { kind: "stopped" };
 			if (hosted.session.isStreaming) await hosted.abort().catch(() => undefined);
 			throw error;
 		} finally {

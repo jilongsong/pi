@@ -8,6 +8,7 @@ import type { UiEnvelope, UiEvent } from "../contract/events.ts";
 import {
 	createSession,
 	fetchModels,
+	fetchProjects,
 	fetchSessions,
 	fetchSnapshot,
 	openSession,
@@ -27,6 +28,7 @@ export function App() {
 	const setConnection = useStore((state) => state.setConnection);
 	const setModels = useStore((state) => state.setModels);
 	const setSessions = useStore((state) => state.setSessions);
+	const setProjects = useStore((state) => state.setProjects);
 	const setCurrentId = useStore((state) => state.setCurrentId);
 	const bumpAutomations = useStore((state) => state.bumpAutomations);
 
@@ -35,14 +37,16 @@ export function App() {
 	const listTimer = useRef<number | null>(null);
 
 	const refreshList = useCallback(async (): Promise<string | null> => {
-		const list = await fetchSessions();
+		const [list, projects] = await Promise.all([fetchSessions(), fetchProjects()]);
 		setSessions(list.sessions);
+		setProjects(projects);
 		return list.currentId;
-	}, [setSessions]);
+	}, [setSessions, setProjects]);
 
 	const openMostRecent = useCallback(async (): Promise<void> => {
-		const list = await fetchSessions();
+		const [list, projects] = await Promise.all([fetchSessions(), fetchProjects()]);
 		setSessions(list.sessions);
+		setProjects(projects);
 		const target = list.currentId ?? list.sessions[0]?.id;
 		if (target) {
 			const snapshot = await openSession(target);
@@ -53,7 +57,7 @@ export function App() {
 		const created = await createSession();
 		load(created);
 		setCurrentId(created.id);
-	}, [load, setCurrentId, setSessions]);
+	}, [load, setCurrentId, setSessions, setProjects]);
 
 	const refreshCurrent = useCallback(async (): Promise<void> => {
 		const id = currentId.current;
@@ -68,9 +72,10 @@ export function App() {
 		let cancelled = false;
 		void (async () => {
 			try {
-				const list = await fetchSessions();
+				const [list, projects] = await Promise.all([fetchSessions(), fetchProjects()]);
 				if (cancelled) return;
 				setSessions(list.sessions);
+				setProjects(projects);
 				const target = list.currentId ?? list.sessions[0]?.id;
 				if (target) {
 					const snapshot = await openSession(target);
@@ -90,7 +95,7 @@ export function App() {
 		return () => {
 			cancelled = true;
 		};
-	}, [load, setCurrentId, setError, setSessions]);
+	}, [load, setCurrentId, setError, setSessions, setProjects]);
 
 	// One stream for the selected session. EventSource reconnects with the last
 	// event id automatically; the server sends a full snapshot on every connect.
