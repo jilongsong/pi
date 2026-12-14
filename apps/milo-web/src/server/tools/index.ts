@@ -11,9 +11,11 @@ import {
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { createApprovalExtension } from "../approvals.ts";
+import { createTasksExtension } from "../tasks/index.ts";
 import { createAutomationRunExtension } from "./automation.ts";
 import { createBrowserToolsFromEnv } from "./browser.ts";
 import { createBrowserContextExtension } from "./browser-context.ts";
+import { createPreviewExtension } from "./preview.ts";
 import { createHostToolSearchExtension } from "./tool-search.ts";
 import type { HostExtensionProvider, HostToolContext } from "./types.ts";
 
@@ -24,8 +26,10 @@ export const CORE_EXTENSION_PROVIDERS: readonly HostExtensionProvider[] = [
 	{ name: "mcp", create: () => createMcpExtension() },
 	{ name: "browser", create: () => createBrowserToolsFromEnv() },
 	{ name: "browser-context", create: (context) => createBrowserContextExtension(context.browserContext) },
+	{ name: "preview", create: () => createPreviewExtension() },
 	{ name: "automation-run", create: (context) => (context.runContext ? createAutomationRunExtension(context.runContext) : null) },
 	{ name: "approval", create: (context) => createApprovalExtension(context.approvals) },
+	{ name: "tasks", create: (context) => createTasksExtension(context.tasks) },
 ];
 
 /**
@@ -39,9 +43,17 @@ export function createHostExtensions(
 	const extensions: InlineExtension[] = [];
 	for (const provider of [...CORE_EXTENSION_PROVIDERS, ...providers]) {
 		const extension = provider.create(context);
-		if (extension) extensions.push(extension);
+		if (extension) extensions.push(withProviderName(provider.name, extension));
 	}
 	return extensions;
+}
+
+/**
+ * A bare factory carries no name, so the loader would report it as `<inline:3>`. The
+ * provider's id is the name errors and the library should show.
+ */
+function withProviderName(name: string, extension: InlineExtension): InlineExtension {
+	return typeof extension === "function" ? { name, factory: extension } : extension;
 }
 
 /** A provider for host-defined tools, for example tools a desktop build injects. */

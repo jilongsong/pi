@@ -3,7 +3,7 @@
 // Thinking never splits a run: it was the reason the same two headers repeated
 // between every step.
 import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, ListTree, RefreshCw, Square } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { UiBlock, UiMessage } from "../../contract/events.ts";
 import { regenerate, sendPrompt } from "../api.ts";
 import { currentBrowserContext } from "../lib/browser-context.ts";
@@ -11,6 +11,7 @@ import { useSessionActions } from "../lib/useSessionActions.ts";
 import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
 import { Bot } from "./Bot.tsx";
+import { ArtifactCards } from "./ArtifactCards.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { ToolRun, type ToolStep } from "./ToolRun.tsx";
 
@@ -112,6 +113,7 @@ function AssistantTurnView({
 }: AssistantTurnProps) {
 	const blocks = messages.flatMap((message) => message.blocks);
 	const { thinking, segments } = buildTurn(blocks, results, tools);
+	const callIds = useMemo(() => toolCallIds(messages), [messages]);
 	const error = messages.find((message) => message.error)?.error;
 	// A turn the user stopped is not a failure: it gets a quiet line instead.
 	const aborted = messages.some((message) => message.aborted);
@@ -136,7 +138,11 @@ function AssistantTurnView({
 		try {
 			const result = await regenerate(sessionId, entryId);
 			loadCurrent(result.snapshot);
-			await sendPrompt(sessionId, result.prompt, undefined, currentBrowserContext());
+			await sendPrompt(sessionId, {
+				text: result.prompt,
+				...(result.images && result.images.length > 0 ? { images: result.images } : {}),
+				browserContext: currentBrowserContext(),
+			});
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		}
@@ -168,6 +174,8 @@ function AssistantTurnView({
 					),
 				)}
 			</div>
+
+			<ArtifactCards toolCallIds={callIds} />
 
 				{aborted ? (
 					<div className="mt-3 flex items-center gap-1.5 text-[12px] leading-5 text-muted-foreground">

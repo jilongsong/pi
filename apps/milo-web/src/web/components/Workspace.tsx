@@ -15,6 +15,7 @@ import { SessionBar } from "./SessionBar.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 import { SidePanel } from "./SidePanel.tsx";
+import { TaskPill } from "./TaskPill.tsx";
 import { Thread } from "./Thread.tsx";
 import { TrustBanner } from "./TrustBanner.tsx";
 import { WindowControls } from "./WindowControls.tsx";
@@ -29,6 +30,13 @@ export function Workspace() {
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const browserOpen = useBrowserUi().open;
 	const browserApi = getBrowserApi();
+	const previewId = useStore((state) => state.previewId);
+	const closeArtifact = useStore((state) => state.closeArtifact);
+
+	// Opening a document is also a request to see it: the pane comes out with it.
+	useEffect(() => {
+		if (previewId) setPanelOpen(true);
+	}, [previewId]);
 
 	// The browser owns the right edge while it is open; the empty utility pane
 	// must not reappear behind it when the browser is toggled from its own button.
@@ -51,6 +59,8 @@ export function Workspace() {
 			void browserApi.open();
 			return;
 		}
+		// Collapsing the pane also drops the document, so reopening the same card works.
+		if (panelOpen) closeArtifact();
 		setPanelOpen((value) => !value);
 	};
 
@@ -85,7 +95,13 @@ export function Workspace() {
 							}}
 						/>
 					) : (
-						<div className="flex min-h-0 flex-1 flex-col">
+						<div className="relative flex min-h-0 flex-1 flex-col">
+							{/* Pinned to the conversation's corner, above the transcript it belongs to. */}
+							<div className="pointer-events-none absolute right-4 top-2 z-20 flex justify-end">
+								<div className="pointer-events-auto max-w-[min(100%,22rem)]">
+									<TaskPill />
+								</div>
+							</div>
 							{messages.length === 0 ? (
 								<div className="flex min-h-0 flex-1 flex-col justify-center">
 									<EmptyState />

@@ -30,6 +30,17 @@ export const MILO_BUILTIN_TOOLS = [
 
 	// The discovery entry point itself.
 	"tool_search",
+
+	// Handing a document to the page: the whole point of writing a report.
+	"preview_file",
+
+	// The execution contract. Five tools, not twelve: `task_focus` hands the model
+	// the step lock, so it needs no separate list/next/granularity helpers.
+	"task_plan",
+	"task_focus",
+	"task_update",
+	"task_evidence",
+	"task_complete",
 ] as const;
 
 /**

@@ -44,6 +44,16 @@ const READ_ONLY_TOOLS = new Set([
 	"browser_scroll",
 	// Records the run's conclusion in memory; it writes nothing.
 	"report",
+	// Names a file the page may render: it stats a path inside the workspace and
+	// records the registration in the transcript. Nothing is written or executed.
+	"preview_file",
+
+	// The task contract is session entries only: no file, no process, no network.
+	"task_plan",
+	"task_focus",
+	"task_update",
+	"task_evidence",
+	"task_complete",
 ]);
 
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;

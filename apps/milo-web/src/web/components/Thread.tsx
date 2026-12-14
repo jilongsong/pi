@@ -60,6 +60,8 @@ function groupTurns(messages: UiMessage[]): Turn[] {
 
 export function Thread() {
 	const messages = useStore((state) => state.messages);
+	// The task pill floats over the conversation's top-right; give it a band.
+	const task = useStore((state) => state.task);
 	const isStreaming = useStore((state) => state.isStreaming);
 	const tools = useStore((state) => state.tools);
 	const scroller = useRef<HTMLDivElement>(null);
@@ -174,7 +176,7 @@ export function Thread() {
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
 			<div ref={scroller} onScroll={onScroll} className="flex-1 overflow-y-auto">
-				<div className="mx-auto w-full max-w-[1200px] px-6 pb-8 pt-6">
+				<div className={cn("mx-auto w-full max-w-[1040px] px-6 pb-8", task ? "pt-12" : "pt-6")}>
 					{turns.map((turn, index) => {
 						const first = turn.messages[0];
 						if (!first) return null;

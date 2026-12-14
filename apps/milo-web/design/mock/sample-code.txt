@@ -1,0 +1,19 @@
+// A small file so the code renderer has something real to show.
+import { useRef } from "react";
+
+export function AttachmentButton({ attachments, onAdded, disabled = false }) {
+	const input = useRef<HTMLInputElement>(null);
+	const full = attachments.length >= MAX_PROMPT_IMAGES;
+
+	const pick = async (files: readonly File[]): Promise<void> => {
+		const result = await readImageFiles(files, MAX_PROMPT_IMAGES - attachments.length);
+		for (const problem of result.problems) pushNotice({ level: "warning", message: problem });
+		if (result.attachments.length > 0) onAdded(result.attachments);
+	};
+
+	return (
+		<button type="button" disabled={disabled || full} onClick={() => input.current?.click()}>
+			<Paperclip className="size-3.5" />
+		</button>
+	);
+}

@@ -90,11 +90,25 @@ export async function probeMcpServer(options: McpProbeOptions): Promise<McpProbe
 		if (connection.state === "needs-auth") {
 			return { kind: "needs-auth", message: errorMessage(error) };
 		}
-		return { kind: "error", message: connection.error ?? errorMessage(error) };
+		return { kind: "error", message: withTarget(entry, connection.error ?? errorMessage(error)) };
 	} finally {
 		if (timer) clearTimeout(timer);
 		await connection.close();
 	}
+}
+
+/**
+ * Names the endpoint an HTTP failure came from. "status 404" alone does not say
+ * whether the path is wrong or the server is missing a route it should have.
+ *
+ * `"url" in config` is how this codebase tells the two transport shapes of
+ * `McpServerConfig` apart: the union comes from pi-mcp without a tag (`see
+ * describeTransport` in index.ts), so the property is the only discriminant.
+ */
+function withTarget(entry: McpServerEntry, message: string): string {
+	const { config } = entry;
+	if (!("url" in config) || message.includes(config.url)) return message;
+	return `${config.url}：${message}`;
 }
 
 function errorMessage(error: unknown): string {

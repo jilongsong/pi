@@ -1,14 +1,18 @@
 // The composer is the page's anchor: one glass slab in flow under the thread.
 // It grows to six lines, keeps IME input safe, and turns send into stop while
-// the session is running.
+// the session is running. Images can be attached by paste, drop, or the picker;
+// they travel with the prompt as base64 and the kernel resizes them.
 import { AlertCircle, ArrowUp, Info, ListPlus, Loader2, Square, TriangleAlert, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { MAX_PROMPT_IMAGES } from "../../contract/api.ts";
 import { abortTurn, fetchSnapshot, sendPrompt } from "../api.ts";
+import { type Attachment, promptImagesOf, readImageFiles } from "../lib/attachments.ts";
 import { currentBrowserContext } from "../lib/browser-context.ts";
 import { cn } from "../lib/utils.ts";
 import { type Notice, useStore } from "../store.ts";
 import { AccessControl } from "./AccessControl.tsx";
 import { ApprovalBar } from "./ApprovalBar.tsx";
+import { AttachmentButton, AttachmentChips } from "./Attachments.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { QueueBar } from "./QueueBar.tsx";
@@ -19,6 +23,18 @@ const ACTION =
 	"grid size-8 place-items-center rounded-full transition-[background-color,color,transform,filter] duration-150 focus-visible:ring-[3px] focus-visible:ring-ring/40 active:scale-[0.97] disabled:active:scale-100";
 
 const MAX_HEIGHT = 156;
+
+/** Files dropped or pasted onto the composer, in picker order. */
+function filesOf(data: DataTransfer | null): File[] {
+	if (!data) return [];
+	const files: File[] = [];
+	for (const item of data.items) {
+		if (item.kind !== "file") continue;
+		const file = item.getAsFile();
+		if (file) files.push(file);
+	}
+	return files;
+}
 
 export function Composer() {
 	const draft = useStore((state) => state.draft);
@@ -31,10 +47,20 @@ export function Composer() {
 	const error = useStore((state) => state.error);
 	const setError = useStore((state) => state.setError);
 	const notices = useStore((state) => state.notices);
+	const pushNotice = useStore((state) => state.pushNotice);
+	const models = useStore((state) => state.models);
+	const modelId = useStore((state) => state.model);
+	const modelProvider = useStore((state) => state.modelProvider);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const [composing, setComposing] = useState(false);
 	const [sending, setSending] = useState(false);
 	const [stopping, setStopping] = useState(false);
+	const [attachments, setAttachments] = useState<Attachment[]>([]);
+	const [dragging, setDragging] = useState(false);
+
+	// Unknown until /models lands; allowing the picker then is better than hiding
+	// it, because the kernel downgrades images for a model that cannot take them.
+	const supportsImages = models.find((model) => model.id === modelId && model.provider === modelProvider)?.images !== false;
 
 	// Stop feedback ends when the session settles; the timer covers a turn that
 	// never reports back, so the button cannot stay stuck on "stopping".
@@ -71,32 +97,59 @@ export function Composer() {
 		element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT)}px`;
 	}, [draft]);
 
+	const addFiles = async (files: readonly File[]): Promise<void> => {
+		const result = await readImageFiles(files, MAX_PROMPT_IMAGES - attachments.length);
+		for (const problem of result.problems) pushNotice({ level: "warning", message: problem });
+		if (result.attachments.length > 0) setAttachments((current) => [...current, ...result.attachments]);
+	};
+
 	const submit = async (): Promise<void> => {
 		const value = draft.trim();
-		if (value.length === 0 || sending || !sessionId) return;
+		const pending = attachments;
+		const images = promptImagesOf(pending);
+		if ((value.length === 0 && images.length === 0) || sending || !sessionId) return;
 		setSending(true);
 		setDraft("");
+		setAttachments([]);
 		try {
-			await sendPrompt(
-				sessionId,
-				value,
-				isStreaming ? (steerMode ? "steer" : "followUp") : undefined,
-				currentBrowserContext(),
-			);
+			await sendPrompt(sessionId, {
+				text: value,
+				...(images.length > 0 ? { images } : {}),
+				...(isStreaming ? { streamingBehavior: steerMode ? "steer" : "followUp" } : {}),
+				browserContext: currentBrowserContext(),
+			});
 			setError(null);
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 			setDraft(value);
+			setAttachments(pending);
 		} finally {
 			setSending(false);
 		}
 	};
 
-	const canSend = draft.trim().length > 0 && !sending && sessionId.length > 0;
+	const canSend = (draft.trim().length > 0 || attachments.length > 0) && !sending && sessionId.length > 0;
 
 	return (
-		<div className="group/composer relative shrink-0 pb-6 pt-3">
-			<div className="relative mx-auto w-full max-w-[1200px] px-6">
+		<div
+			className="group/composer relative shrink-0 pb-6 pt-3"
+			onDragOver={(event) => {
+				if (!event.dataTransfer.types.includes("Files")) return;
+				event.preventDefault();
+				setDragging(true);
+			}}
+			onDragLeave={(event) => {
+				// Moving between the composer's own children must not clear the hint.
+				if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+				setDragging(false);
+			}}
+			onDrop={(event) => {
+				event.preventDefault();
+				setDragging(false);
+				void addFiles([...(event.dataTransfer?.files ?? [])]);
+			}}
+		>
+			<div className="relative mx-auto w-full max-w-[1040px] px-6">
 				<ApprovalBar />
 				<QueueBar />
 				{connection !== "open" ? (
@@ -115,7 +168,22 @@ export function Composer() {
 					<NoticeLine key={notice.id} notice={notice} />
 				))}
 
-				<div className="composer-shell rounded-[24px] px-3.5 pb-2 pt-2.5">
+				<div
+					className={cn(
+						"composer-shell rounded-[24px] px-3.5 pb-2 pt-2.5",
+						dragging && "ring-1 ring-primary/50",
+					)}
+				>
+					{attachments.length > 0 ? (
+						<div className="flex flex-wrap gap-2 pb-1.5">
+							<AttachmentChips
+								attachments={attachments}
+								onRemove={(key) =>
+									setAttachments((current) => current.filter((item) => item.key !== key))
+								}
+							/>
+						</div>
+					) : null}
 					<textarea
 						id="composer-input"
 						ref={input}
@@ -127,6 +195,13 @@ export function Composer() {
 						onChange={(event) => setDraft(event.target.value)}
 						onCompositionStart={() => setComposing(true)}
 						onCompositionEnd={() => setComposing(false)}
+						onPaste={(event) => {
+							const files = filesOf(event.clipboardData);
+							if (!files.some((file) => file.type.startsWith("image/"))) return;
+							// A pasted screenshot is an attachment, not text: keep the draft as it is.
+							event.preventDefault();
+							void addFiles(files);
+						}}
 						onKeyDown={(event) => {
 							// Enter during IME composition must not send.
 							if (event.key === "Enter" && !event.shiftKey && !composing) {
@@ -137,6 +212,11 @@ export function Composer() {
 					/>
 
 					<div className="mt-1 flex items-center gap-1.5">
+						<AttachmentButton
+							attachments={attachments}
+							disabled={!supportsImages}
+							onAdded={(added) => setAttachments((current) => [...current, ...added])}
+						/>
 						<ModelPicker />
 						<ContextMeter />
 						<AccessControl />

@@ -21,7 +21,7 @@ milo-web 在侧栏的「能力库」（MCP 服务器 标签页）里管理 MCP �
 
 会话在 `session_start` 时读配置。改完文件后：
 
-- 保存时页面自动调用 `POST /api/v1/mcp/reload`，把改动应用到**没有在运行**的会话（`session.reload()`，等价于内核的 `/reload`）。
+- 保存时页面自动调用 `POST /api/v1/sessions/reload`，把改动应用到**没有在运行**的会话（`session.reload()`，等价于内核的 `/reload`）。
 - 正在流式输出的会话不动它：输出是用户的，不该为一次设置变更被打断；提示会说明有几个会话要等下一次运行。
 
 ## 工具怎么暴露给模型
@@ -70,7 +70,7 @@ POST   /api/v1/mcp/servers/:name/login         开始登录
 GET    /api/v1/mcp/logins/:id                  登录状态（含授权 URL）
 POST   /api/v1/mcp/logins/:id/redirect         粘贴回调 URL
 DELETE /api/v1/mcp/logins/:id                  取消
-POST   /api/v1/mcp/reload                      应用到空闲会话
+POST   /api/v1/sessions/reload                 应用到空闲会话
 ```
 
 ## 已知边界

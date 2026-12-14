@@ -44,7 +44,7 @@ export function EmptyState() {
 
 	return (
 		<div className="animate-rise flex flex-col pb-3">
-			<div className="mx-auto w-full max-w-[1200px] px-6">
+			<div className="mx-auto w-full max-w-[1040px] px-6">
 				<div className="mb-8 flex items-center gap-5">
 					<Bot variant="headphones" className="size-[76px] shrink-0 text-foreground" />
 					<div className="min-w-0">

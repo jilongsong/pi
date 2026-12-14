@@ -44,6 +44,8 @@
 	--destructive-text: #c4001a;
 	--success-text: #1b6b2f;
 	--running-text: #0055b3;
+	/* Scope drift and blockers: a warning a person must read, not an error. */
+	--warning-text: #8a5200;
 
 	--border: rgb(0 0 0 / 0.08);
 	--input: rgb(0 0 0 / 0.06);
@@ -89,6 +91,7 @@
 	--destructive-text: #ff6961;
 	--success-text: #5fd47a;
 	--running-text: #64b5ff;
+	--warning-text: #ffb340;
 
 	--border: rgb(255 255 255 / 0.12);
 	--input: rgb(255 255 255 / 0.08);
@@ -128,6 +131,7 @@
 	--color-destructive-text: var(--destructive-text);
 	--color-success-text: var(--success-text);
 	--color-running-text: var(--running-text);
+	--color-warning-text: var(--warning-text);
 	--color-border: var(--border);
 	--color-input: var(--input);
 	--color-ring: var(--ring);

@@ -1,12 +1,14 @@
 // Turns AgentSession events into the page's event shape.
 //
-// Two rules here:
+// Three rules here:
 // - Message ids are assigned by this projector (the kernel's messages have no
 //   page id), and a running turn owns exactly one streaming message, so a
 //   single `current` id is enough to attribute deltas. The kernel now reports
 //   the session entry id on `message_end`, which is what edit/fork use.
 // - System messages never cross to the page: they carry the whole prompt and
-//   would bloat every snapshot.
+//   would bloat every snapshot. Image bytes follow the same rule: a snapshot
+//   references the transcript entry, only the turn that just streamed inlines
+//   them, and the server keeps the bytes for the page's attachment route.
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { UiBlock, UiEvent, UiMessage } from "../contract/events.ts";
 
@@ -33,11 +35,33 @@ function readPatch(details: unknown): string | undefined {
 	return patch.length > MAX_PATCH_CHARS ? `${patch.slice(0, MAX_PATCH_CHARS)}\n…` : patch;
 }
 
-function toBlocks(content: unknown): UiBlock[] {
+/** Base64 image bytes kept for the page's attachment route, keyed by `<entryId>:<contentIndex>`. */
+export type StoredImage = { data: string; mimeType: string };
+
+/**
+ * Where an image block gets its bytes.
+ * - `live`: the turn that just streamed carries them, so the sender sees its own
+ *   upload without a second request.
+ * - `history`: a snapshot only references the transcript entry; inline base64
+ *   would make every reload and every new subscriber pay for the images.
+ * - `placeholder`: one line of text, for tool output shown as a log line.
+ */
+export type ImageProjection =
+	| { kind: "live" }
+	| { kind: "history"; images: Map<string, StoredImage> }
+	| { kind: "placeholder" };
+
+export const IMAGE_PLACEHOLDER = "[图片]";
+
+function mimeTypeOf(value: unknown): string {
+	return typeof value === "string" && value.startsWith("image/") ? value : "image/png";
+}
+
+function toBlocks(content: unknown, images: ImageProjection, entryId?: string): UiBlock[] {
 	if (typeof content === "string") return content.length > 0 ? [{ type: "text", text: content }] : [];
 	if (!Array.isArray(content)) return [];
 	const blocks: UiBlock[] = [];
-	for (const part of content) {
+	for (const [index, part] of content.entries()) {
 		if (!part || typeof part !== "object") continue;
 		const record = part as Record<string, unknown>;
 		switch (record.type) {
@@ -55,9 +79,21 @@ function toBlocks(content: unknown): UiBlock[] {
 					args: record.arguments,
 				});
 				break;
-			case "image":
-				blocks.push({ type: "text", text: "[图片]" });
+			case "image": {
+				const mimeType = mimeTypeOf(record.mimeType);
+				const data = typeof record.data === "string" ? record.data : "";
+				if (images.kind === "live" && data.length > 0) {
+					blocks.push({ type: "image", image: { source: "inline", mimeType, data } });
+					break;
+				}
+				if (images.kind === "history" && data.length > 0 && entryId) {
+					images.images.set(`${entryId}:${index}`, { data, mimeType });
+					blocks.push({ type: "image", image: { source: "transcript", mimeType, entryId, index } });
+					break;
+				}
+				blocks.push({ type: "text", text: IMAGE_PLACEHOLDER });
 				break;
+			}
 			default:
 				break;
 		}
@@ -86,8 +122,8 @@ export function firstUserText(messages: UiMessage[]): string | null {
 export function toUiMessage(
 	id: string,
 	message: unknown,
-	fallbackCreatedAt?: number,
-	entryId?: string,
+	images: ImageProjection,
+	options: { createdAt?: number; entryId?: string } = {},
 ): UiMessage | null {
 	const record = (message ?? {}) as LooseMessage;
 	const role = typeof record.role === "string" ? record.role : "system";
@@ -98,11 +134,12 @@ export function toUiMessage(
 
 	// History uses the session entry time: it is when the message was written, while
 	// an assistant message's own timestamp is when its request started.
+	const entryId = options.entryId;
 	const createdAt =
-		fallbackCreatedAt ?? (typeof record.timestamp === "number" ? record.timestamp : Date.now());
+		options.createdAt ?? (typeof record.timestamp === "number" ? record.timestamp : Date.now());
 
 	if (role === "toolResult") {
-		const blocks = toBlocks(record.content);
+		const blocks = toBlocks(record.content, { kind: "placeholder" });
 		const patch = readPatch(record.details);
 		return {
 			id,
@@ -134,7 +171,7 @@ export function toUiMessage(
 		id,
 		...(entryId ? { entryId } : {}),
 		role: role === "user" || role === "assistant" ? role : "system",
-		blocks: toBlocks(record.content),
+		blocks: toBlocks(record.content, images, entryId),
 		createdAt,
 		...(error ? { error } : {}),
 		...(aborted ? { aborted } : {}),
@@ -161,7 +198,7 @@ function formatError(raw: string): string {
 function summarizeResult(result: unknown): string {
 	if (!result || typeof result !== "object") return "";
 	const record = result as Record<string, unknown>;
-	const blocks = toBlocks(record.content);
+	const blocks = toBlocks(record.content, { kind: "placeholder" });
 	return textOf(blocks).split("\n")[0]?.slice(0, 160) ?? "";
 }
 
@@ -169,7 +206,7 @@ function summarizeResult(result: unknown): string {
 function partialText(partial: unknown): string {
 	if (!partial || typeof partial !== "object") return "";
 	const record = partial as { content?: unknown; details?: unknown };
-	const text = textOf(toBlocks(record.content));
+	const text = textOf(toBlocks(record.content, { kind: "placeholder" }));
 	if (text.length > 0) return text;
 	if (record.details && typeof record.details === "object") {
 		const output = (record.details as { output?: unknown }).output;
@@ -191,7 +228,7 @@ export class EventProjector {
 		switch (event.type) {
 			case "message_start": {
 				const id = `m${++this.#seq}`;
-				const message = toUiMessage(id, event.message);
+				const message = toUiMessage(id, event.message, { kind: "live" });
 				if (!message) return [];
 				this.#current = id;
 				return [{ kind: "message", message }];
@@ -219,7 +256,7 @@ export class EventProjector {
 			case "message_end": {
 				const id = this.#current ?? `m${++this.#seq}`;
 				this.#current = null;
-				const message = toUiMessage(id, event.message, undefined, event.entryId);
+				const message = toUiMessage(id, event.message, { kind: "live" }, { entryId: event.entryId });
 				return message ? [{ kind: "message_end", message }] : [];
 			}
 			case "tool_execution_start":

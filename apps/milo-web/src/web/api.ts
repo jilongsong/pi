@@ -7,6 +7,7 @@ import type {
 	Schedule,
 	SchedulePreviewResponse,
 } from "../contract/automations.ts";
+import type { UiImage } from "../contract/events.ts";
 import type {
 	McpLoginResponse,
 	McpLoginResult,
@@ -15,6 +16,8 @@ import type {
 	McpServerPatch,
 	McpSettingsResponse,
 } from "../contract/mcp.ts";
+import type { ExtensionToggle, ExtensionsResponse } from "../contract/extensions.ts";
+import type { SkillsResponse } from "../contract/skills.ts";
 import type {
 	AddProjectRequest,
 	ApprovalDecision,
@@ -25,6 +28,7 @@ import type {
 	ModelSettingsResponse,
 	ModelSummary,
 	ProjectsResponse,
+	PromptImage,
 	RegenerateResponse,
 	RemoteModel,
 	SessionSnapshot,
@@ -139,17 +143,30 @@ export async function openSession(id: string): Promise<SessionSnapshot> {
 	return (await post(sessionPath(id, "/open"))).json() as Promise<SessionSnapshot>;
 }
 
-export async function sendPrompt(
-	id: string,
-	text: string,
-	streamingBehavior?: "steer" | "followUp",
-	browserContext?: unknown,
-): Promise<void> {
+/** One prompt: text, optional images, and where it lands if the session is streaming. */
+export interface PromptInput {
+	text: string;
+	images?: PromptImage[];
+	streamingBehavior?: "steer" | "followUp";
+	/** Browser tab metadata for this turn; the server parses it before it reaches the prompt. */
+	browserContext?: unknown;
+}
+
+export async function sendPrompt(id: string, input: PromptInput): Promise<void> {
 	await post(sessionPath(id, "/prompt"), {
-		text,
-		streamingBehavior,
-		...(browserContext === undefined ? {} : { browserContext }),
+		text: input.text,
+		...(input.images && input.images.length > 0 ? { images: input.images } : {}),
+		...(input.streamingBehavior ? { streamingBehavior: input.streamingBehavior } : {}),
+		...(input.browserContext === undefined ? {} : { browserContext: input.browserContext }),
 	});
+}
+
+/**
+ * URL of one image in a message: the byte source for a reloaded transcript. The
+ * server answers it out of the session entry, so nothing is uploaded twice.
+ */
+export function attachmentUrl(sessionId: string, image: Extract<UiImage, { source: "transcript" }>): string {
+	return `/api/v1/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(image.entryId)}/${image.index}`;
 }
 
 export async function abortTurn(id: string): Promise<void> {
@@ -201,9 +218,14 @@ export async function editMessage(
 	entryId: string,
 	content: string,
 	resend = true,
+	images: PromptImage[] = [],
 ): Promise<SessionSnapshot> {
 	return (
-		await post(sessionPath(id, `/messages/${encodeURIComponent(entryId)}/edit`), { content, resend })
+		await post(sessionPath(id, `/messages/${encodeURIComponent(entryId)}/edit`), {
+			content,
+			resend,
+			...(images.length > 0 ? { images } : {}),
+		})
 	).json() as Promise<SessionSnapshot>;
 }
 
@@ -395,7 +417,22 @@ export async function cancelMcpLogin(id: string): Promise<void> {
 	await request(`/api/v1/mcp/logins/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-/** Applies changed `mcp.json` files to the sessions that are not mid-run. */
+/** Applies changed `mcp.json` or skill files to the sessions that are not mid-run. */
 export async function reloadSessions(): Promise<{ reloaded: number; busy: string[] }> {
-	return (await post("/api/v1/mcp/reload")).json() as Promise<{ reloaded: number; busy: string[] }>;
+	return (await post("/api/v1/sessions/reload")).json() as Promise<{ reloaded: number; busy: string[] }>;
+}
+
+/** The skills the open session loaded, plus the loader's diagnostics. */
+export async function fetchSkills(): Promise<SkillsResponse> {
+	return (await request("/api/v1/skills")).json() as Promise<SkillsResponse>;
+}
+
+/** The extensions the open session loaded, plus the loader's diagnostics. */
+export async function fetchExtensions(): Promise<ExtensionsResponse> {
+	return (await request("/api/v1/extensions")).json() as Promise<ExtensionsResponse>;
+}
+
+/** Enable or disable one extension; the response is the list as it now resolves. */
+export async function toggleExtension(input: ExtensionToggle): Promise<ExtensionsResponse> {
+	return (await post("/api/v1/extensions/toggle", input)).json() as Promise<ExtensionsResponse>;
 }

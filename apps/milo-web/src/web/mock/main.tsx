@@ -11,7 +11,7 @@ import "../styles.css";
 import type { UiTool } from "../../contract/events.ts";
 import { Workspace } from "../components/Workspace.tsx";
 import { useStore } from "../store.ts";
-import { mockMessages, mockTools } from "./fixture.ts";
+import { mockArtifacts, mockMessages, mockTask, mockTools } from "./fixture.ts";
 
 const hash = window.location.hash;
 if (hash.includes("dark")) document.documentElement.classList.add("dark");
@@ -127,6 +127,9 @@ useStore.setState({
 						? runningSeed
 						: mockMessages,
 	tools: runningMode ? runningTools : mockTools,
+	artifacts: hash.includes("empty") ? {} : mockArtifacts,
+	previewId: hash.includes("preview") ? "t8" : null,
+	task: hash.includes("empty") ? null : mockTask,
 	cwd,
 	model: "claude-sonnet-4-5",
 	modelProvider: "anthropic",
@@ -202,6 +205,7 @@ useStore.setState({
 			reasoning: true,
 			contextWindow: 200_000,
 			maxTokens: 8192,
+			images: true,
 			available: true,
 		},
 	],

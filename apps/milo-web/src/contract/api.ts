@@ -2,7 +2,16 @@
 // carries its session id, so the page can keep several sessions alive without a
 // server-side "current" switch.
 import { z } from "zod";
-import { contextUsageSchema, uiApprovalSchema, uiCompactionSchema, uiMessageSchema, uiRetrySchema, uiToolSchema } from "./events.ts";
+import { uiArtifactSchema } from "./artifacts.ts";
+import {
+	contextUsageSchema,
+	uiApprovalSchema,
+	uiCompactionSchema,
+	uiMessageSchema,
+	uiRetrySchema,
+	uiTaskSchema,
+	uiToolSchema,
+} from "./events.ts";
 
 export const usageSchema = z.object({
 	input: z.number(),
@@ -34,6 +43,8 @@ export const sessionSnapshotSchema = z.object({
 	seq: z.number(),
 	/** Tool calls that are running or finished in this session, keyed by tool call id. */
 	tools: z.array(uiToolSchema),
+	/** Documents the agent registered, keyed by the call that registered them. */
+	artifacts: z.array(uiArtifactSchema),
 	queue: z.object({
 		steering: z.array(z.string()),
 		followUp: z.array(z.string()),
@@ -43,6 +54,8 @@ export const sessionSnapshotSchema = z.object({
 	approvals: z.array(uiApprovalSchema),
 	usage: usageSchema.optional(),
 	contextUsage: contextUsageSchema.nullable(),
+	/** The task contract this session is executing, if any. */
+	task: uiTaskSchema.nullable(),
 	run: z.object({
 		startedAt: z.number().optional(),
 		currentMessageId: z.string().optional(),
@@ -141,23 +154,45 @@ export const createSessionRequestSchema = z.object({
 });
 export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
 
-/** Regenerate rewinds first; the host starts the new run only after the page has the snapshot. */
+/** Images one prompt may carry. Models cap lower; this only bounds the request body. */
+export const MAX_PROMPT_IMAGES = 10;
+/** Base64 characters per image. The kernel resizes and re-encodes before sending to the model. */
+export const MAX_PROMPT_IMAGE_CHARS = 12_000_000;
+
+/** One image the page attaches to a prompt. The kernel accepts these four formats. */
+export const promptImageSchema = z.object({
+	data: z.string().min(1).max(MAX_PROMPT_IMAGE_CHARS),
+	mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+});
+export type PromptImage = z.infer<typeof promptImageSchema>;
+
+/**
+ * Regenerate rewinds first; the host starts the new run only after the page has
+ * the snapshot. The images come back because the page re-sends the prompt.
+ */
 export const regenerateResponseSchema = z.object({
 	snapshot: sessionSnapshotSchema,
 	prompt: z.string(),
+	images: z.array(promptImageSchema).optional(),
 });
 export type RegenerateResponse = z.infer<typeof regenerateResponseSchema>;
 
-export const promptRequestSchema = z.object({
-	text: z.string().min(1),
-	/** Required when streaming: "steer" interrupts, "followUp" waits. */
-	streamingBehavior: z.enum(["steer", "followUp"]).optional(),
-	/**
-	 * Browser tab metadata for this turn. Unknown here on purpose: the server
-	 * validates it with agent-browser's parser before it reaches the prompt.
-	 */
-	browserContext: z.unknown().optional(),
-});
+export const promptRequestSchema = z
+	.object({
+		/** Empty is allowed when at least one image is attached. */
+		text: z.string(),
+		images: z.array(promptImageSchema).max(MAX_PROMPT_IMAGES).optional(),
+		/** Required when streaming: "steer" interrupts, "followUp" waits. */
+		streamingBehavior: z.enum(["steer", "followUp"]).optional(),
+		/**
+		 * Browser tab metadata for this turn. Unknown here on purpose: the server
+		 * validates it with agent-browser's parser before it reaches the prompt.
+		 */
+		browserContext: z.unknown().optional(),
+	})
+	.refine((value) => value.text.trim().length > 0 || (value.images?.length ?? 0) > 0, {
+		message: "a prompt needs text or at least one image",
+	});
 export type PromptRequest = z.infer<typeof promptRequestSchema>;
 
 export const renameRequestSchema = z.object({
@@ -171,14 +206,21 @@ export const forkRequestSchema = z.object({
 });
 export type ForkRequest = z.infer<typeof forkRequestSchema>;
 
-export const editMessageRequestSchema = z.object({
-	content: z.string().min(1),
-	/**
-	 * Rewind to the message's parent; the page sends the edited text as a normal
-	 * prompt after applying the returned snapshot. False rewrites model context.
-	 */
-	resend: z.boolean().optional(),
-});
+export const editMessageRequestSchema = z
+	.object({
+		/** Empty is allowed while images remain attached. */
+		content: z.string(),
+		/** The message's images after the edit: kept, removed, or added in the page. */
+		images: z.array(promptImageSchema).max(MAX_PROMPT_IMAGES).optional(),
+		/**
+		 * Rewind to the message's parent; the page sends the edited text as a normal
+		 * prompt after applying the returned snapshot. False rewrites model context.
+		 */
+		resend: z.boolean().optional(),
+	})
+	.refine((value) => value.content.trim().length > 0 || (value.images?.length ?? 0) > 0, {
+		message: "a message needs text or at least one image",
+	});
 export type EditMessageRequest = z.infer<typeof editMessageRequestSchema>;
 
 export const navigateRequestSchema = z.object({
@@ -215,6 +257,8 @@ export const modelSummarySchema = z.object({
 	reasoning: z.boolean(),
 	contextWindow: z.number(),
 	maxTokens: z.number(),
+	/** True when the model accepts image input; the composer gates its attach button on it. */
+	images: z.boolean(),
 	/** True when the provider has a usable API key or OAuth credential. */
 	available: z.boolean(),
 });

@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { cn } from "../lib/utils.ts";
+import { useStore } from "../store.ts";
+import { ArtifactPreview } from "./ArtifactPreview.tsx";
 
 const MIN_WIDTH = 280;
 // Opens as wide as the conversation column beside it, so the island reads as two
@@ -26,6 +28,8 @@ export function SidePanel({ open, railOpen }: { open: boolean; railOpen: boolean
 	const [width, setWidth] = useState(() => clampWidth(DEFAULT_WIDTH, window.innerWidth, railOpen));
 	const [dragging, setDragging] = useState(false);
 	const drag = useRef<{ startX: number; startWidth: number } | null>(null);
+	// The document lives in the store, so the panel can stay mounted while closed.
+	const preview = useStore((state) => (state.previewId ? state.artifacts[state.previewId] : undefined));
 
 	useEffect(() => {
 		const onResize = () => setViewport(window.innerWidth);
@@ -82,7 +86,9 @@ export function SidePanel({ open, railOpen }: { open: boolean; railOpen: boolean
 			style={{ width: open ? panelWidth : 0 }}
 			className={cn("relative h-full shrink-0 overflow-hidden", dragging ? "" : "transition-[width] duration-300 ease-spring")}
 		>
-			<div style={{ width: panelWidth }} className="h-full border-l border-border/70" />
+			<div style={{ width: panelWidth }} className="h-full border-l border-border/70">
+				{preview ? <ArtifactPreview artifact={preview} /> : null}
+			</div>
 			{open ? (
 				<div
 					role="separator"

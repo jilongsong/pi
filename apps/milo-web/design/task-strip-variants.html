@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>任务卡 · 三版</title>
+<style>
+	/* Tokens copied from apps/milo-web/src/web/styles.css (light), so a chosen
+	   variant maps to classes instead of new colors. */
+	:root {
+		--fg: #1d1d1f;
+		--muted: #6e6e73;
+		--faint: #a1a1a6;
+		--line: rgb(0 0 0 / 0.08);
+		--bg: #e8e8ea;
+		--surface: #ffffff;
+		--soft: rgb(0 0 0 / 0.04);
+		--primary: #0071e3;
+		--success: #1b6b2f;
+		--shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -18px rgb(0 0 0 / 0.3);
+		--shadow-composer: 0 1px 2px rgb(0 0 0 / 0.05), 0 10px 28px -18px rgb(0 0 0 / 0.24),
+			inset 0 1px 0 rgb(255 255 255 / 0.7);
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0; background: var(--bg); color: var(--fg);
+		font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+		-webkit-font-smoothing: antialiased;
+	}
+	.page { max-width: 1120px; margin: 0 auto; padding: 34px 32px 96px; }
+	h1 { font-size: 20px; letter-spacing: -0.02em; margin: 0 0 6px; }
+	.sub { color: var(--muted); font-size: 13px; line-height: 20px; margin: 0 0 6px; max-width: 760px; }
+	.meta { color: var(--faint); font-size: 11.5px; line-height: 18px; margin: 0 0 26px; }
+	.variant { background: #f4f4f5; border: 1px solid rgb(0 0 0 / 0.05); border-radius: 16px; padding: 18px 20px 22px; margin-bottom: 20px; }
+	.variant header { display: flex; align-items: baseline; gap: 9px; margin-bottom: 3px; }
+	h2 { font-size: 13.5px; margin: 0; letter-spacing: -0.01em; }
+	.pick { font-size: 10.5px; letter-spacing: 0.04em; color: var(--faint); }
+	.note { color: var(--muted); font-size: 12px; line-height: 18px; margin: 0 0 16px; max-width: 700px; }
+	.stage { max-width: 1040px; }
+	.mono { font-family: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace; }
+
+	/* the page's composer, for scale: opaque slab, 24 radius, no blur */
+	.composer {
+		background: var(--surface); border: 1px solid var(--line); border-radius: 24px;
+		box-shadow: var(--shadow-composer); padding: 10px 14px 8px;
+	}
+	.composer .ph { font-size: 15px; line-height: 24px; color: var(--faint); }
+	.composer .bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+	.chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 999px; background: var(--soft); color: var(--muted); font-size: 11.5px; }
+	.circle { width: 28px; height: 28px; border-radius: 999px; background: rgb(0 0 0 / 0.05); }
+
+	/* shared card material: the composer's, one step lower */
+	.card {
+		background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+		box-shadow: var(--shadow-card); overflow: hidden;
+	}
+	.tile { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: rgb(0 113 227 / 0.1); color: var(--primary); flex: none; }
+	.tile svg { width: 15px; height: 15px; }
+	.tt { font-size: 12.5px; line-height: 17px; font-weight: 600; letter-spacing: -0.01em; }
+	.ts { font-size: 11px; line-height: 15px; color: var(--muted); }
+	.chev { width: 13px; height: 13px; color: rgb(0 0 0 / 0.28); flex: none; }
+	.ring circle { fill: none; stroke-width: 2; }
+	.ring .tr { stroke: rgb(0 0 0 / 0.09); }
+	.ring .fl { stroke: var(--primary); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; }
+
+	/* 01 icon card */
+	.v1 .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+	.v1 .grow { flex: 1; min-width: 0; }
+	.v1 .fold { border-top: 1px solid rgb(0 0 0 / 0.07); padding: 6px 12px 8px; }
+	.step { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; font-size: 12px; line-height: 18px; }
+	.step .mk { width: 12px; height: 12px; margin-top: 3px; flex: none; display: grid; place-items: center; }
+	.step .mk.done { color: var(--success); }
+	.step .mk.active span { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 3px rgb(0 113 227 / 0.15); }
+	.step .mk.pending span { width: 7px; height: 7px; border-radius: 50%; border: 1px solid rgb(0 0 0 / 0.22); }
+	.step .txt { flex: 1; min-width: 0; }
+	.step.done .txt, .step.pending .txt { color: var(--muted); }
+	.step .out { font-size: 11px; line-height: 16px; color: rgb(110 110 115 / 0.85); }
+	.step .ev { font-size: 10px; line-height: 18px; color: rgb(110 110 115 / 0.6); flex: none; }
+	.foot { font-size: 10.5px; line-height: 16px; color: rgb(110 110 115 / 0.7); margin-top: 4px; }
+
+	/* 02 rail card: progress is the object's edge */
+	.v2 .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px 12px 14px; position: relative; }
+	.v2 .rail { position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: rgb(0 0 0 / 0.07); overflow: hidden; }
+	.v2 .rail i { display: block; width: 100%; background: var(--primary); }
+	.v2 .pct { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+	/* 03 capsule */
+	.v3 { display: flex; align-items: flex-start; }
+	.capsule { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 11px 0 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-card); }
+	.capsule .tile { width: 20px; height: 20px; border-radius: 6px; }
+	.capsule .tile svg { width: 12px; height: 12px; }
+	.capsule .tt { font-size: 12px; }
+
+	.gap { height: 8px; }
+	.gap-s { height: 6px; }
+</style>
+</head>
+<body>
+<div class="page">
+	<h1>任务卡 · 三版</h1>
+	<p class="sub">
+		共同前提：贴在输入框上方、8px 间距；和输入框同一种材质（白色板）但降一级（更小圆角、更紧阴影），不加毛玻璃——整个应用只有输入框是玻璃。
+	</p>
+	<p class="meta">差别只在"它凭什么被认成一张卡"：01 靠图标方片＋两行，02 靠左边一条进度轨，03 靠一颗胶囊。下面的比例和真实输入框一起放，方便判断挤压感。</p>
+	<p class="meta" style="color:#1b6b2f">已定：03 胶囊，放在对话区右上角（浮在正文上，有任务时正文顶部预留一条带）；点开是 304px 的 popover，里面是完整步骤、期望产物与验收/证据计数。</p>
+
+	<!-- 01 -->
+	<section class="variant v1">
+		<header><h2>01 · 图标卡（当前实现）</h2><span class="pick">最像 iOS 的"活动"卡片</span></header>
+		<p class="note">折叠态是一行 36px：圆角方片给出"这是一个对象"的第一眼，标题与当前步骤同一行（步骤先让位），右侧只有一个进度环。展开在同一张卡里长高。</p>
+		<div class="stage">
+			<div class="card">
+				<div class="row" style="padding:7px 8px;gap:8px">
+					<span class="tile" style="width:22px;height:22px;border-radius:7px">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" style="width:12px;height:12px"><path d="M3 5.5l2 2 3.5-3.5M3 12.5l2 2 3.5-3.5M3 19.5l2 2 3.5-3.5M13 6h8M13 13h8M13 20h8"/></svg>
+					</span>
+					<div style="flex:1;min-width:0;display:flex;align-items:baseline;gap:6px">
+						<span class="tt" style="font-size:12px;line-height:16px;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">移植 pi-tasks</span>
+						<span class="ts" style="line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">写 reducer.ts 闸门</span>
+					</div>
+					<svg class="ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+						<circle class="tr" cx="8" cy="8" r="6.4"/>
+						<circle class="fl" cx="8" cy="8" r="6.4" stroke-dasharray="40.2" stroke-dashoffset="29.7"/>
+					</svg>
+					<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 6.5l4 4 4-4"/></svg>
+				</div>
+				<div class="fold">
+					<div class="step done"><span class="mk done"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.5" width="11" height="11"><path d="M2 6.5l2.5 2.5L10 3"/></svg></span><span class="txt">写 model.ts 状态与事件</span><span class="ev">1 证据</span></div>
+					<div class="step"><span class="mk active"><span></span></span><span class="txt">写 reducer.ts 闸门<div class="out">期望：没有证据的步骤不能关闭</div></span></div>
+					<div class="step pending"><span class="mk pending"><span></span></span><span class="txt">五个工具接进宿主</span></div>
+					<div class="step pending"><span class="mk pending"><span></span></span><span class="txt">跑通一次真实修改</span></div>
+					<div class="step pending"><span class="mk pending"><span></span></span><span class="txt">接页面面板</span></div>
+					<div class="foot">验收 1/3 · 证据 1</div>
+				</div>
+			</div>
+			<div class="gap"></div>
+			<div class="composer">
+				<div class="ph">给 Milo 发消息…</div>
+				<div class="bar"><span class="chip">＋</span><span class="chip">Claude Sonnet 4.5</span><span class="circle" style="width:26px;height:26px"></span><span style="flex:1"></span><span class="chip" style="background:#0071e3;color:#fff">↑</span></div>
+			</div>
+		</div>
+	</section>
+
+	<!-- 02 -->
+	<section class="variant v2">
+		<header><h2>02 · 轨道卡</h2><span class="pick">进度就是卡的边</span></header>
+		<p class="note">没有图标、没有环：左边一条 3px 进度轨替代所有数字，右侧百分比用等宽数字。最安静，但也最容易被看成"带装饰的一行字"。</p>
+		<div class="stage">
+			<div class="card">
+				<div class="row">
+					<div class="rail"><i style="height:26%"></i></div>
+					<div class="grow" style="flex:1;min-width:0">
+						<div class="tt">移植 pi-tasks</div>
+						<div class="ts">写 reducer.ts 闸门 · 期望：没有证据的步骤不能关闭</div>
+					</div>
+					<span class="pct mono">26%</span>
+					<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6.5l4 4 4-4"/></svg>
+				</div>
+			</div>
+			<div class="gap"></div>
+			<div class="composer">
+				<div class="ph">给 Milo 发消息…</div>
+				<div class="bar"><span class="chip">＋</span><span class="chip">Claude Sonnet 4.5</span><span style="flex:1"></span><span class="chip" style="background:#0071e3;color:#fff">↑</span></div>
+			</div>
+		</div>
+	</section>
+
+	<!-- 03 -->
+	<section class="variant v3">
+		<header><h2>03 · 胶囊</h2><span class="pick">最轻，只报身份</span></header>
+		<p class="note">只有图标、标题和进度环，宽度随内容，左对齐；当前步骤和验收都放到展开里。最不占地方，但折叠态信息最少。</p>
+		<div class="stage">
+			<div class="capsule">
+				<span class="tile">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 5.5l2 2 3.5-3.5M3 12.5l2 2 3.5-3.5M3 19.5l2 2 3.5-3.5M13 6h8M13 13h8M13 20h8"/></svg>
+				</span>
+				<span class="tt">移植 pi-tasks</span>
+				<svg class="ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+					<circle class="tr" cx="8" cy="8" r="6.4"/>
+					<circle class="fl" cx="8" cy="8" r="6.4" stroke-dasharray="40.2" stroke-dashoffset="29.8"/>
+				</svg>
+				<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6.5l4 4 4-4"/></svg>
+			</div>
+			<div class="gap-s"></div>
+			<div class="composer">
+				<div class="ph">给 Milo 发消息…</div>
+				<div class="bar"><span class="chip">＋</span><span class="chip">Claude Sonnet 4.5</span><span style="flex:1"></span><span class="chip" style="background:#0071e3;color:#fff">↑</span></div>
+			</div>
+		</div>
+	</section>
+
+	<p class="meta">
+		真实渲染（含展开、空态、深色）：<span class="mono">http://localhost:5173/mock.html</span> ·
+		改一版只需动 <span class="mono">src/web/components/TaskBar.tsx</span>。
+	</p>
+</div>
+</body>
+</html>

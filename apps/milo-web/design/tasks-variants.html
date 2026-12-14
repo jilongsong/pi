@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>任务契约 · 四版</title>
+<style>
+	/* Same tokens as apps/milo-web/src/web/styles.css (light), so a chosen variant
+	   maps to classes instead of new colors. */
+	:root {
+		--fg: #1d1d1f;
+		--muted: #6e6e73;
+		--faint: #a1a1a6;
+		--line: rgb(0 0 0 / 0.08);
+		--line-soft: rgb(0 0 0 / 0.05);
+		--bg: #e8e8ea;
+		--paper: #ffffff;
+		--soft: rgb(0 0 0 / 0.04);
+		--primary: #0071e3;
+		--accent: rgb(0 113 227 / 0.12);
+		--accent-text: #0062c4;
+		--success: #1b6b2f;
+		--success-bg: rgb(52 199 89 / 0.14);
+		--running: #0055b3;
+		--running-bg: rgb(0 113 227 / 0.12);
+		--warn: #8a5200;
+		--warn-bg: rgb(255 159 10 / 0.16);
+		--danger: #c4001a;
+		--danger-bg: rgb(255 59 48 / 0.12);
+		--radius: 14px;
+		--shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 10px 28px -18px rgb(0 0 0 / 0.24), inset 0 1px 0 rgb(255 255 255 / 0.7);
+		--spring: cubic-bezier(0.32, 0.72, 0, 1);
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		background: var(--bg);
+		color: var(--fg);
+		font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+		-webkit-font-smoothing: antialiased;
+	}
+	.mono { font-family: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace; }
+	.page { max-width: 1120px; margin: 0 auto; padding: 36px 32px 96px; }
+	h1 { font-size: 20px; letter-spacing: -0.02em; margin: 0 0 6px; }
+	.sub { color: var(--muted); font-size: 13px; line-height: 20px; margin: 0 0 8px; max-width: 780px; }
+	.meta { color: var(--faint); font-size: 11.5px; line-height: 18px; margin: 0 0 28px; }
+	.variant { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 20px 24px 24px; margin-bottom: 22px; }
+	.variant > header { display: flex; align-items: baseline; gap: 10px; margin: 0 0 4px; }
+	.variant h2 { font-size: 14px; margin: 0; letter-spacing: -0.01em; }
+	.variant .pick { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+	.variant .note { color: var(--muted); font-size: 12px; line-height: 18px; margin: 0 0 18px; max-width: 720px; }
+	.stage { background: #f4f4f5; border: 1px solid var(--line-soft); border-radius: 12px; padding: 18px; }
+	.stage.tall { min-height: 330px; }
+
+	/* ---- shared pieces ---- */
+	.ring { flex: none; }
+	.ring circle { fill: none; stroke-width: 3.2; }
+	.ring .track { stroke: rgb(0 0 0 / 0.09); }
+	.ring .fill { stroke: var(--primary); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; }
+	.pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 7px; font-size: 10.5px; line-height: 16px; letter-spacing: 0.01em; }
+	.pill.done { color: var(--success); background: var(--success-bg); }
+	.pill.active { color: var(--running); background: var(--running-bg); }
+	.pill.pending { color: var(--muted); background: var(--soft); }
+	.pill.warn { color: var(--warn); background: var(--warn-bg); }
+	.pill.bad { color: var(--danger); background: var(--danger-bg); }
+	.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+	.dot.done { background: rgb(52 199 89 / 0.9); }
+	.dot.active { background: var(--primary); box-shadow: 0 0 0 3px rgb(0 113 227 / 0.16); }
+	.dot.pending { background: rgb(0 0 0 / 0.16); }
+	.step { display: flex; gap: 9px; align-items: flex-start; padding: 6px 0; }
+	.step .idx { flex: none; width: 44px; }
+	.step .body { min-width: 0; flex: 1; }
+	.step .title { font-size: 12.5px; line-height: 19px; }
+	.step .out { color: var(--muted); font-size: 11.5px; line-height: 17px; }
+	.step.done .title { color: var(--muted); }
+	.crit { display: flex; gap: 8px; align-items: baseline; font-size: 12px; line-height: 18px; padding: 3px 0; }
+	.ev { display: flex; gap: 8px; align-items: baseline; font-size: 11.5px; line-height: 18px; color: var(--muted); }
+	.user { margin: 0 0 14px auto; width: fit-content; max-width: 66%; background: var(--soft); border-radius: 14px; padding: 8px 12px; font-size: 13.5px; line-height: 21px; }
+	.assistant { font-size: 13.5px; line-height: 22px; color: var(--fg); }
+	.assistant .kbd { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; background: rgb(0 0 0 / 0.05); border-radius: 4px; padding: 1px 4px; }
+	.hint { color: var(--faint); font-size: 11px; line-height: 17px; }
+	.glass { background: rgb(255 255 255 / 0.72); backdrop-filter: blur(24px) saturate(1.4); border: 1px solid rgb(255 255 255 / 0.55); box-shadow: var(--shadow); }
+
+	/* ---- A: above-composer strip ---- */
+	.strip { display: flex; align-items: center; gap: 10px; border-radius: var(--radius); padding: 7px 10px; }
+	.strip .name { font-size: 12.5px; font-weight: 550; letter-spacing: -0.01em; }
+	.strip .cur { color: var(--muted); font-size: 11.5px; }
+	.strip .grow { flex: 1; min-width: 0; }
+	.strip .segs { display: flex; gap: 3px; flex: none; }
+	.strip .seg { width: 16px; height: 3px; border-radius: 2px; background: rgb(0 0 0 / 0.1); }
+	.strip .seg.done { background: rgb(52 199 89 / 0.75); }
+	.strip .seg.active { background: var(--primary); }
+	.pop { margin-top: 8px; border-radius: var(--radius); padding: 12px 14px; }
+	.pop h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+	.composer { margin-top: 10px; height: 62px; border-radius: var(--radius); display: flex; align-items: center; padding: 0 14px; color: var(--faint); font-size: 13px; }
+
+	/* ---- B: side panel ---- */
+	.split { display: grid; grid-template-columns: 1fr 296px; gap: 14px; }
+	.thread { padding: 4px 2px; }
+	.panel { border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+	.panel .head { display: flex; gap: 10px; align-items: center; }
+	.panel .head .t { font-size: 12.5px; font-weight: 550; letter-spacing: -0.01em; }
+	.panel .head .s { color: var(--muted); font-size: 11px; }
+	.panel .section { border-top: 1px solid var(--line-soft); padding-top: 10px; }
+	.panel .section h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+	.panel .foot { border-top: 1px solid var(--line-soft); padding-top: 10px; font-size: 11px; color: var(--muted); line-height: 17px; }
+
+	/* ---- C: in-thread card ---- */
+	.card { border-radius: var(--radius); padding: 12px 14px; margin: 0 0 14px; }
+	.card .head { display: flex; align-items: center; gap: 10px; }
+	.card .head .t { font-size: 12.5px; font-weight: 550; }
+	.card .head .grow { flex: 1; }
+	.card .fold { border-top: 1px solid var(--line-soft); margin-top: 10px; padding-top: 8px; }
+	.card .refused { margin-top: 10px; border-radius: 10px; background: var(--danger-bg); color: var(--danger); font-size: 11.5px; line-height: 18px; padding: 7px 9px; }
+
+	/* ---- D: floating mini ---- */
+	.floatwrap { position: relative; height: 300px; }
+	.float { position: absolute; right: 14px; bottom: 14px; width: 322px; border-radius: var(--radius); padding: 10px 12px; }
+	.float .row { display: flex; align-items: center; gap: 9px; }
+	.float .row .t { font-size: 12.5px; font-weight: 550; }
+	.float .row .c { color: var(--muted); font-size: 11px; line-height: 16px; }
+	.float .foot { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line-soft); margin-top: 8px; padding-top: 8px; }
+	.chev { width: 14px; height: 14px; color: var(--faint); flex: none; }
+	.marker { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--faint); font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="page">
+	<h1>任务契约 · 四版</h1>
+	<p class="sub">
+		同一个数据（真实的两步 / 两条验收 / 一条证据），四种放法。选一版，剩下的就是把它接进
+		<code class="mono">Thread.tsx</code> / <code class="mono">Composer.tsx</code>；数据已经能从
+		<code class="mono">task</code> 事件拿到。
+	</p>
+	<p class="meta">判断标准建议只看三条：流式输出时它占不占地方、失败时能不能一眼看出缺什么、完成后还值不值得留在屏幕上。</p>
+	<p class="meta" style="color:#1b6b2f">
+		已定：A。实现时又减了两处——折叠态去掉「验收 / 证据」计数，只剩进度环、标题、当前步骤和折叠箭头；
+		展开态把计数放到列表底部。想看真实渲染：<code class="mono">http://localhost:5173/mock.html</code>。
+	</p>
+
+	<!-- ============ A ============ -->
+	<section class="variant">
+		<header><h2>A · 输入框上方的工作条</h2><span class="pick">最省地方</span></header>
+		<p class="note">
+			一条 34px 的玻璃条贴在输入框上方，只有标题、当前步骤和步骤进度段；点一下展开完整步骤。用户提问时它一直在视野里，但从不抢正文。
+		</p>
+		<div class="stage">
+			<div class="user">把 pi-tasks 的五个工具接进 milo-web，先跑通服务端。</div>
+			<div class="assistant">先看任务状态，按步骤来。</div>
+			<div style="height:12px"></div>
+
+			<div class="strip glass">
+				<svg class="ring" width="22" height="22" viewBox="0 0 22 22">
+					<circle class="track" cx="11" cy="11" r="8.6"></circle>
+					<circle class="fill" cx="11" cy="11" r="8.6" stroke-dasharray="54" stroke-dashoffset="40"></circle>
+				</svg>
+				<div class="grow">
+					<div class="name">移植 pi-tasks</div>
+					<div class="cur">T1-S2 写 reducer.ts · 期望产物：一份可回放的状态</div>
+				</div>
+				<div class="segs">
+					<div class="seg done"></div><div class="seg active"></div><div class="seg"></div><div class="seg"></div><div class="seg"></div>
+				</div>
+				<div class="mono hint" style="flex:none">26%</div>
+			</div>
+
+			<div class="pop glass">
+				<h4>步骤</h4>
+				<div class="step done">
+					<div class="idx mono hint">T1-S1</div>
+					<div class="body"><div class="title">写 model.ts 状态与事件</div><div class="out">一份可回放的状态</div></div>
+					<span class="pill done">已关闭</span>
+				</div>
+				<div class="step">
+					<div class="idx mono hint">T1-S2</div>
+					<div class="body"><div class="title">写 reducer.ts 闸门</div><div class="out">没有证据的步骤不能关闭</div></div>
+					<span class="pill active">进行中</span>
+				</div>
+				<div class="step">
+					<div class="idx mono hint">T1-S3</div>
+					<div class="body"><div class="title">五个工具接进宿主</div></div>
+					<span class="pill pending">未开始</span>
+				</div>
+				<div class="step">
+					<div class="idx mono hint">T1-S4</div>
+					<div class="body"><div class="title">跑通一次真实修改</div></div>
+					<span class="pill pending">未开始</span>
+				</div>
+				<div class="step">
+					<div class="idx mono hint">T1-S5</div>
+					<div class="body"><div class="title">接页面面板</div></div>
+					<span class="pill pending">未开始</span>
+				</div>
+			</div>
+
+			<div class="composer glass">继续这个任务…</div>
+		</div>
+	</section>
+
+	<!-- ============ B ============ -->
+	<section class="variant">
+		<header><h2>B · 右侧任务面板</h2><span class="pick">信息最全</span></header>
+		<p class="note">
+			和浏览器面板同一列的常驻面板：步骤、验收、证据三段全展开，切会话时跟着换。适合长时间跑的任务；代价是 296px 宽度一直占着。
+		</p>
+		<div class="stage tall">
+			<div class="split">
+				<div class="thread">
+					<div class="user">把 pi-tasks 的五个工具接进 milo-web。</div>
+					<div class="assistant">
+						第一步已经完成，正在按顺序推第二步 <span class="kbd">T1-S2</span>。这一步要求先有证据才能关闭，所以我会先跑测试再关步骤。
+					</div>
+				</div>
+				<aside class="panel glass">
+					<div class="head">
+						<svg class="ring" width="30" height="30" viewBox="0 0 30 30">
+							<circle class="track" cx="15" cy="15" r="12"></circle>
+							<circle class="fill" cx="15" cy="15" r="12" stroke-dasharray="75" stroke-dashoffset="55"></circle>
+						</svg>
+						<div>
+							<div class="t">移植 pi-tasks</div>
+							<div class="s">进行中 · 2 / 5 步 · 26%</div>
+						</div>
+					</div>
+
+					<div class="section">
+						<h4>步骤</h4>
+						<div class="step done">
+							<div class="dot done" style="margin-top:6px"></div>
+							<div class="body"><div class="title">写 model.ts 状态与事件</div></div>
+						</div>
+						<div class="step">
+							<div class="dot active" style="margin-top:6px"></div>
+							<div class="body">
+								<div class="title">写 reducer.ts 闸门</div>
+								<div class="out">期望产物：没有证据的步骤不能关闭</div>
+							</div>
+						</div>
+						<div class="step"><div class="dot pending" style="margin-top:6px"></div><div class="body"><div class="title">五个工具接进宿主</div></div></div>
+						<div class="step"><div class="dot pending" style="margin-top:6px"></div><div class="body"><div class="title">跑通一次真实修改</div></div></div>
+						<div class="step"><div class="dot pending" style="margin-top:6px"></div><div class="body"><div class="title">接页面面板</div></div></div>
+					</div>
+
+					<div class="section">
+						<h4>验收标准</h4>
+						<div class="crit"><span class="pill done">满足</span><span>T1-AC1 计划能建立</span></div>
+						<div class="crit"><span class="pill pending">待验证</span><span>T1-AC2 证据能记录</span></div>
+					</div>
+
+					<div class="section">
+						<h4>证据 · 1</h4>
+						<div class="ev"><span class="pill done">通过</span><span class="mono">T1-E1</span><span>node --test 通过 · unit_test</span></div>
+					</div>
+
+					<div class="foot">下一步：先 task_evidence 记录本步验证，再 task_update 关闭 T1-S2。</div>
+				</aside>
+			</div>
+		</div>
+	</section>
+
+	<!-- ============ C ============ -->
+	<section class="variant">
+		<header><h2>C · 对话里的一张卡</h2><span class="pick">最适合事后复盘</span></header>
+		<p class="note">
+			计划作为一条卡片落在对话里，和它对应的那轮问答绑在一起；默认只展开当前步骤，其余折叠。失败时的拒绝理由就地显示在卡片里，不用去翻工具输出。
+		</p>
+		<div class="stage">
+			<div class="user">把 pi-tasks 的五个工具接进 milo-web，先跑通服务端。</div>
+
+			<div class="card glass">
+				<div class="head">
+					<svg class="ring" width="24" height="24" viewBox="0 0 24 24">
+						<circle class="track" cx="12" cy="12" r="9.4"></circle>
+						<circle class="fill" cx="12" cy="12" r="9.4" stroke-dasharray="59" stroke-dashoffset="44"></circle>
+					</svg>
+					<div class="grow">
+						<div class="t">移植 pi-tasks</div>
+						<div class="hint">目标：把五个工具接进 milo-web，服务端先通</div>
+					</div>
+					<span class="pill active">进行中</span>
+					<span class="mono hint">26%</span>
+				</div>
+
+				<div class="fold">
+					<div class="step done">
+						<div class="dot done" style="margin-top:6px"></div>
+						<div class="body"><div class="title">写 model.ts 状态与事件</div><div class="out">证据 T1-E1</div></div>
+					</div>
+					<div class="step">
+						<div class="dot active" style="margin-top:6px"></div>
+						<div class="body">
+							<div class="title">写 reducer.ts 闸门</div>
+							<div class="out">期望产物：没有证据的步骤不能关闭</div>
+						</div>
+						<span class="pill pending">缺证据</span>
+					</div>
+					<div class="hint" style="padding-left:16px">另有 3 步未展开 · 验收 1 / 2</div>
+				</div>
+
+				<div class="refused">
+					拒绝：Plan step T1-S2 requires evidence before done · 先用 task_evidence 记录这一步的验证
+				</div>
+			</div>
+
+			<div class="assistant">
+				第 1 步已经关闭。第 2 步要先把测试跑出来，所以我先记证据，再关步骤 —— 刚才直接关被拒了一次，卡片里保留了原因。
+			</div>
+		</div>
+	</section>
+
+	<!-- ============ D ============ -->
+	<section class="variant">
+		<header><h2>D · 右下角玻璃浮层</h2><span class="pick">最轻</span></header>
+		<p class="note">
+			最小化时只有一行：进度环 + 当前步骤；点开才展开完整契约。适合「跑长任务时不想被占地方」，代价是完成时容易错过。
+		</p>
+		<div class="stage">
+			<div class="floatwrap">
+				<div class="marker">（正文区域）</div>
+				<div class="float glass">
+					<div class="row">
+						<svg class="ring" width="26" height="26" viewBox="0 0 26 26">
+							<circle class="track" cx="13" cy="13" r="10.2"></circle>
+							<circle class="fill" cx="13" cy="13" r="10.2" stroke-dasharray="64" stroke-dashoffset="47"></circle>
+						</svg>
+						<div style="flex:1;min-width:0">
+							<div class="t">T1-S2 写 reducer.ts 闸门</div>
+							<div class="c">移植 pi-tasks · 2 / 5 步</div>
+						</div>
+						<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 10l4-4 4 4"/></svg>
+					</div>
+					<div class="foot">
+						<span class="pill warn">缺证据</span>
+						<span class="hint">关步骤前先 task_evidence</span>
+						<span style="flex:1"></span>
+						<span class="mono hint">26%</span>
+					</div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<p class="meta">
+		四版都用同一份 <code class="mono">UiTask</code>：<code class="mono">title / status / progress / currentStep</code> +
+		<code class="mono">steps[] / criteria[] / evidence[] / blockers[] / warnings[]</code>。
+		如果 A 和 D 的组合更合适（条 + 展开浮层），也可以只取一版的展开状态。
+	</p>
+</div>
+</body>
+</html>

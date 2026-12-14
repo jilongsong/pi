@@ -1,7 +1,11 @@
 // Fixed session used by mock.html to review the layout without a backend.
 // Shapes match the SSE projection exactly: tool calls live on the assistant
 // message, their results arrive as separate toolResult messages.
-import type { UiMessage, UiTool } from "../../contract/events.ts";
+import type { UiArtifact } from "../../contract/artifacts.ts";
+import type { UiMessage, UiTask, UiTool } from "../../contract/events.ts";
+
+/** Flat colour bands: a stand-in for a pasted screenshot, small enough to keep in the fixture. */
+const MOCK_IMAGE = "iVBORw0KGgoAAAANSUhEUgAAAKAAAABaCAIAAACwpMoFAAAAvUlEQVR42u3RMRHAIBAAQYSgIQoiiCp15FBHCWIoKCIgExR8/bMzp+C21PNS4ooFgAVYgAVYgAVYgAELsAALsAALsAADFmABFmABFmAB1g98tK7EAQYswAIswAIswAIMWIAFWIAFWIAFGLAAC7AAC7AAKwp8P0OJAwxYgAVYgAVYgAUYsAALsAALsAALMGABFmABFmABFmBt4LleJQ4wYAEWYAEWYAEWYMACLMACLMACLMCABViABViABVjBPm6A+fRqsUA/AAAAAElFTkSuQmCC";
 
 const start = Date.now() - 600_000;
 
@@ -58,6 +62,7 @@ const CLOSING = [
 export const mockMessages: UiMessage[] = [
 	{
 		id: "m1",
+		entryId: "e1",
 		role: "user",
 		createdAt: start,
 		blocks: [
@@ -65,6 +70,7 @@ export const mockMessages: UiMessage[] = [
 				type: "text",
 				text: "这一版按 A 做：正文用 Markdown，字号别大，工具要能看懂 diff。",
 			},
+			{ type: "image", image: { source: "inline", mimeType: "image/png", data: MOCK_IMAGE } },
 		],
 	},
 	{
@@ -125,6 +131,7 @@ export const mockMessages: UiMessage[] = [
 	},
 	{
 		id: "m5",
+		entryId: "e5",
 		role: "user",
 		createdAt: start + 20_000,
 		blocks: [{ type: "text", text: "顺手把失败展开的样子也做出来。" }],
@@ -140,6 +147,10 @@ export const mockMessages: UiMessage[] = [
 			},
 			{ type: "toolCall", id: "t6", name: "bash", args: { command: "npm run build" } },
 			{ type: "toolCall", id: "t7", name: "write", args: { path: "src/web/components/Markdown.tsx" } },
+			{ type: "toolCall", id: "t8", name: "preview_file", args: { path: "reports/能源流分析.md" } },
+			{ type: "toolCall", id: "t9", name: "preview_file", args: { path: "reports/指标明细.csv" } },
+			{ type: "toolCall", id: "t10", name: "preview_file", args: { path: "reports/验收记录.pdf" } },
+			{ type: "toolCall", id: "t11", name: "preview_file", args: { path: "src/web/components/Attachments.tsx" } },
 		],
 	},
 	{
@@ -178,4 +189,113 @@ export const mockTools: Record<string, UiTool> = {
 	t5: { toolCallId: "t5", toolName: "edit", state: "ok", startedAt: start + 3000, durationMs: 140, patch: EDIT_PATCH },
 	t6: { toolCallId: "t6", toolName: "bash", state: "ok", startedAt: start + 22_000, durationMs: 7900 },
 	t7: { toolCallId: "t7", toolName: "write", state: "ok", startedAt: start + 23_000, durationMs: 30, patch: WRITE_PATCH },
+	t8: { toolCallId: "t8", toolName: "preview_file", state: "ok", startedAt: start + 24_000, durationMs: 6 },
+	t9: { toolCallId: "t9", toolName: "preview_file", state: "ok", startedAt: start + 24_100, durationMs: 5 },
+	t10: { toolCallId: "t10", toolName: "preview_file", state: "ok", startedAt: start + 24_200, durationMs: 7 },
+	t11: { toolCallId: "t11", toolName: "preview_file", state: "ok", startedAt: start + 24_300, durationMs: 4 },
+};
+
+/**
+ * Documents a turn registered. Markdown and csv point at files this page's own
+ * dev server serves (`design/mock/`), so the panel renders real content with no
+ * backend; the pdf keeps a workspace path to show the not-served-offline state.
+ */
+const mockUrl = (name: string): string => `${window.location.origin}/design/mock/${name}`;
+export const mockArtifacts: Record<string, UiArtifact> = {
+	t8: {
+		toolCallId: "t8",
+		title: "能源流分析.md",
+		kind: "markdown",
+		mime: "text/markdown; charset=utf-8",
+		size: 12_288,
+		file: { scope: "external", url: mockUrl("analysis.md") },
+	},
+	t9: {
+		toolCallId: "t9",
+		title: "指标明细.csv",
+		kind: "table",
+		mime: "text/csv; charset=utf-8",
+		size: 49_152,
+		file: { scope: "external", url: mockUrl("rows.csv") },
+	},
+	t10: {
+		toolCallId: "t10",
+		title: "验收记录.pdf",
+		kind: "pdf",
+		mime: "application/pdf",
+		size: 839_680,
+		file: { scope: "workspace", path: "reports/验收记录.pdf" },
+	},
+	t11: {
+		toolCallId: "t11",
+		title: "Attachments.tsx",
+		kind: "code",
+		mime: "text/plain; charset=utf-8",
+		size: 6_144,
+		file: { scope: "external", url: mockUrl("sample-code.txt") },
+	},
+};
+
+/** The task strip's fixture: one plan, halfway through, with one proof recorded. */
+export const mockTask: UiTask = {
+	id: "T1",
+	title: "移植 pi-tasks",
+	objective: "把五个任务工具接进 milo-web，先跑通服务端，再接页面",
+	status: "active",
+	progress: 26,
+	currentStep: "写 reducer.ts 闸门",
+	nextAction: "写 reducer.ts 闸门",
+	steps: [
+		{
+			id: "T1-S1",
+			text: "写 model.ts 状态与事件",
+			status: "done",
+			expectedOutput: "一份可回放的状态",
+			evidenceCount: 1,
+		},
+		{
+			id: "T1-S2",
+			text: "写 reducer.ts 闸门",
+			status: "active",
+			expectedOutput: "没有证据的步骤不能关闭",
+			evidenceCount: 0,
+		},
+		{
+			id: "T1-S3",
+			text: "五个工具接进宿主",
+			status: "pending",
+			expectedOutput: "工具在会话里可调用",
+			evidenceCount: 0,
+		},
+		{
+			id: "T1-S4",
+			text: "跑通一次真实修改",
+			status: "pending",
+			expectedOutput: "证据链完整的一次任务",
+			evidenceCount: 0,
+		},
+		{
+			id: "T1-S5",
+			text: "接页面面板",
+			status: "pending",
+			expectedOutput: "页面上能看见步骤与证据",
+			evidenceCount: 0,
+		},
+	],
+	criteria: [
+		{ id: "T1-AC1", text: "计划能建立", status: "satisfied" },
+		{ id: "T1-AC2", text: "证据能记录", status: "pending" },
+		{ id: "T1-AC3", text: "没有证据不能关闭步骤", status: "pending" },
+	],
+	evidence: [
+		{
+			id: "T1-E1",
+			type: "test",
+			level: "unit_test",
+			summary: "node --test 通过：7/7",
+			passed: true,
+		},
+	],
+	blockers: [],
+	warnings: [],
 };

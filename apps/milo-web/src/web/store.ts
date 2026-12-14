@@ -2,6 +2,7 @@
 // delta replaces one message, not the whole tree. A snapshot is authoritative:
 // `load()` can rebuild every field, including tool rows and queued messages.
 import { create } from "zustand";
+import type { UiArtifact } from "../contract/artifacts.ts";
 import type {
 	ModelsResponse,
 	ModelSummary,
@@ -21,6 +22,7 @@ import type {
 	UiEvent,
 	UiMessage,
 	UiRetry,
+	UiTask,
 	UiTool,
 } from "../contract/events.ts";
 import { allowedProviderIds } from "./lib/provider-allowlist.ts";
@@ -34,11 +36,17 @@ type State = {
 	messages: UiMessage[];
 	tools: Record<string, UiTool>;
 	queue: { steering: string[]; followUp: string[] };
+	/** Documents the agent registered, keyed by the tool call that registered them. */
+	artifacts: Record<string, UiArtifact>;
+	/** The document the panel shows; null while the panel is empty. */
+	previewId: string | null;
 	retry: UiRetry | null;
 	compaction: UiCompaction | null;
 	approvals: UiApproval[];
 	usage: Usage | undefined;
 	contextUsage: ContextUsage | null;
+	/** The task contract this session is executing, if any. */
+	task: UiTask | null;
 	run: RunState;
 	isStreaming: boolean;
 	model: string;
@@ -90,6 +98,10 @@ type State = {
 	steerMode: boolean;
 	setDraft(text: string): void;
 	setSteerMode(value: boolean): void;
+	/** Open one document in the panel; the workspace widens the panel for it. */
+	openArtifact(toolCallId: string): void;
+	/** Close the document but keep the panel; the pane falls back to empty. */
+	closeArtifact(): void;
 	load(snapshot: SessionSnapshot): void;
 	/** Apply a snapshot only when it still belongs to the page's session. */
 	loadCurrent(snapshot: SessionSnapshot): void;
@@ -133,11 +145,14 @@ export const useStore = create<State>((set, get) => ({
 	messages: [],
 	tools: {},
 	queue: { steering: [], followUp: [] },
+	artifacts: {},
+	previewId: null,
 	retry: null,
 	compaction: null,
 	approvals: [],
 	usage: undefined,
 	contextUsage: null,
+	task: null,
 	run: {},
 	isStreaming: false,
 	model: "",
@@ -175,6 +190,14 @@ export const useStore = create<State>((set, get) => ({
 		set({ steerMode: value });
 	},
 
+	openArtifact(toolCallId) {
+		set({ previewId: toolCallId });
+	},
+
+	closeArtifact() {
+		set({ previewId: null });
+	},
+
 	load(snapshot) {
 		const current = get();
 		// A snapshot for the same session is a full state replacement, but it must
@@ -183,15 +206,21 @@ export const useStore = create<State>((set, get) => ({
 		if (current.sessionId === snapshot.id && snapshot.seq < current.seq) return;
 		const tools: Record<string, UiTool> = {};
 		for (const tool of snapshot.tools) tools[tool.toolCallId] = tool;
+		const artifacts: Record<string, UiArtifact> = {};
+		for (const artifact of snapshot.artifacts) artifacts[artifact.toolCallId] = artifact;
 		set({
 			messages: snapshot.messages,
 			tools,
+			artifacts,
+			// A reloaded snapshot may no longer hold the document that was open.
+			previewId: current.previewId && artifacts[current.previewId] ? current.previewId : null,
 			queue: snapshot.queue,
 			retry: snapshot.retry,
 			compaction: snapshot.compaction,
 			approvals: snapshot.approvals,
 			usage: snapshot.usage,
 			contextUsage: snapshot.contextUsage,
+			task: snapshot.task,
 			run: snapshot.run,
 			isStreaming: snapshot.isStreaming,
 			model: snapshot.model,
@@ -310,6 +339,9 @@ export const useStore = create<State>((set, get) => ({
 						: [...state.messages, event.message],
 				}));
 				return;
+			case "artifact":
+				set((state) => ({ artifacts: { ...state.artifacts, [event.artifact.toolCallId]: event.artifact } }));
+				return;
 			case "tool_start":
 				set((state) => {
 					const tools: Record<string, UiTool> = {
@@ -393,6 +425,9 @@ export const useStore = create<State>((set, get) => ({
 				return;
 			case "approval_resolved":
 				set((state) => ({ approvals: state.approvals.filter((approval) => approval.id !== event.id) }));
+				return;
+			case "tasks":
+				set({ task: event.task });
 				return;
 			case "full_access":
 				set({ fullAccess: event.enabled });

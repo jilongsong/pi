@@ -56,7 +56,7 @@ Vite 8 有项目级启动锁。若看到 `Found another Vite dev process for thi
 内核的工具入口是 extension 的 `pi.registerTool()`。milo-web 把它收成一层
 provider 组合（`src/server/tools/`），`session-host.ts` 不再直接列扩展：
 
-- 内置 provider：codemode、tool_search、MCP、浏览器工具、浏览器上下文、审批。
+- 内置 provider：codemode、tool_search、MCP、浏览器工具、浏览器上下文、审批、文件预览、任务契约。
 - 新会话只声明 `tools/allowlist.ts` 里的内置名单；其余工具保持注册但不声明，
   由模型通过 `tool_search` 按需检索并加载。已有工具 loadout 的会话在运行时
   重建时保留原有工具，只合并名单，不会覆盖 tool_search 的结果。
@@ -89,6 +89,9 @@ new SessionHost({
 - 侧栏「能力库」的 MCP 标签页直接编辑这两份 `mcp.json`：增删服务器、测试连接
   （真连一次、列出工具）、OAuth 登录、调暴露方式，保存后自动把改动应用到没有在
   运行的会话。详见 [docs/mcp.md](docs/mcp.md)。
+- 「能力库」的技能标签页列出当前会话加载的技能（来源、描述、`/skill:<name>` 命令、
+  文件路径）和加载器诊断，只读；改完 `SKILL.md` 点「重新读取」应用到空闲会话。
+  详见 [docs/skills.md](docs/skills.md)。
 
 内置浏览器只在桌面端出现（`WebContentsView`）。没有额外的 AI 授权开关：bridge
 带一次性 token，浏览器工具只受工具审批控制。面板折叠只把原生视图收敛成 0 尺寸，
@@ -99,12 +102,34 @@ new SessionHost({
 服务端用 `parseBrowserContextPayload` 校验后由 `before_agent_start` 追加到系统提示；
 正文不会走这条通道，仍由 `browser_read` / `browser_snapshot` 读取。
 
+## 图片与附件
+
+输入条左侧的回形针、粘贴和拖入都能加图片。一条消息最多 10 张，单张 base64 上限 12M 字符，格式限 PNG / JPEG / WebP / GIF，也就是内核能原样交给提供方的那四种。当前模型不收图片时回形针置灰（是否收图来自 `/models` 每个模型的 `images`），但不会拦粘贴。
+
+图片随 prompt 以 base64 发给内核。内核按模型的 `inputLimits.images.resize` 缩放、必要时转成 PNG，再写进会话 JSONL，所以会话文件会变大，而 resume、fork、导出都自带图片。
+
+快照不带 base64：刚流过的回合在 SSE 事件里带字节（发送者立刻看到自己那张图），历史消息只带 `{ entryId, index }`，页面按 `/api/v1/sessions/:id/attachments/<entryId>/<index>` 取。这条路由从内核已落盘的会话条目读字节，不另存副本；消息被编辑改写后 ETag 会变。
+
+编辑一条带图片的用户消息时，编辑器先把它的图读回来（历史消息要取一次字节），然后可以逐张删除或重新添加。保存按 `resend` 分成两条路：回退重发会把最终的文字加图片作为新 prompt，只改上下文则把同样的内容写成 context edit。重新生成也会带回那条用户消息原来的图片。
+
+## 文件预览
+
+模型写完文档后调用 `preview_file` 把它登记给页面：返回 `{ title, kind, mime, size?, file }`，记在工具结果的 `details.artifact` 里。transcript 就是存储——reload、fork、导出都自带登记，不需要第二个索引。
+
+- 输入两种：`path` 是工作区里的文件（相对 cwd，也接受绝对路径，落在 cwd 外直接拒绝），`url` 只收 http(s)。`kind` 可覆盖按扩展名推断的渲染器。
+- 快照给页面的是 `artifacts[]`（按注册它的 `toolCallId` 索引），实时新增走 `artifact` 事件。页面按 `kind` 选渲染器，不猜后缀。
+- 图片（`kind: image`）平铺在消息正文里，点开在面板放大；其余一律是消息下的纸片卡（缩略图 + 文件名 + 类型·大小），点击在右侧功能区渲染。
+- 渲染器：markdown 复用助手正文的组件；表格（csv/tsv）只读、冻结表头、数字右对齐；json/jsonl 先格式化再按代码渲染；代码带行号，长行可折行开关；pdf 交给浏览器内置查看器；html 放 sandbox iframe；docx/pptx 不内置渲染，给摘要和下载；其余二进制只给下载。
+- 文件由 `GET /api/v1/sessions/:id/files?path=` 提供：限制在该会话 cwd 内（realpath 解析后重查，符号链接逃逸也会被拒），带 ETag 与 `no-cache`，`&download=1` 强制下载；超过 32 MB 拒绝。
+- `preview_file` 只 stat 路径并在 transcript 里记一条登记，所以它在审批里算只读工具，不再弹确认。
+
 ## 结构
 
 ```text
 src/
   contract/        # Zod：REST 形状 + SSE 事件，前后端共用
     api.ts
+    artifacts.ts   # 预览文档：kind、文件来源、工具 details 的形状
     events.ts
   server/
     main.ts        # Hono 路由 + 两条 SSE（会话流、全局会话列表流）
@@ -113,17 +138,21 @@ src/
     model-settings.ts # models.json 读写、模型合并视图、提供方模型拉取
     approvals.ts   # tool_call 钩子 → 页面审批 → block/allow 策略
     project.ts     # AgentSessionEvent → UiEvent（含消息 id 与 entryId）
+    artifacts.ts   # 扩展名 → 渲染器、工作区路径约束、details → 页面 artifact
     tools/         # 内核扩展的组合层
       index.ts     # 内置 provider（codemode/tool_search/MCP/browser/审批）+ 自定义/MCP provider
       allowlist.ts # 新会话直接声明的内置工具名单与合并规则
       tool-search.ts # 宿主版 tool_search：搜索未加载工具并加入 active 集
       browser.ts   # browser_* 工具：schema、结果整形、错误翻译、按需曝光
       browser-context.ts # 每会话的浏览器元信息 + before_agent_start 注入
+      preview.ts   # preview_file：把文件登记给页面预览
       types.ts     # HostExtensionProvider 契约
   web/
     App.tsx        # 数据接线：会话列表、当前会话 SSE、全局 SSE
     store.ts       # zustand：消息、工具状态、队列、重试、压缩、审批、用量
     browser-env.d.ts # desktop preload 暴露的 window.agentBrowser 类型
+    lib/artifacts.ts   # 预览文档：取字节的 URL、类型标签与徽标
+    lib/attachments.ts # 图片附件：读文件、读回历史消息的图片、拼 prompt 载荷
     lib/browser-context.ts # 随 prompt 发送的标签元信息（面板打开时）
     components/
       Workspace.tsx       # 页面骨架：左侧会话栏 + 白色内容岛（岛内是对话列 + 通高功能区）
@@ -138,12 +167,16 @@ src/
       UserBubble.tsx      # 用户消息 + 编辑重发 / 复制 / 查看分支 / 分叉 / 从上下文排除
       AssistantTurn.tsx   # Markdown、思考（流式时微光）、流式光标、工具组、错误、重生成 / 分支 / 复制
       ToolRun.tsx         # 工具日志：一步一行、实时输出、diff
-      Composer.tsx        # 输入条 + 底部功能区（模型/上下文/排队/停止/发送）、审批卡、队列与重试
+      Composer.tsx        # 输入条 + 底部功能区（附件/模型/上下文/排队/停止/发送）、审批卡、队列与重试
+      Attachments.tsx     # 附件缩略图与回形针按钮，输入条和消息编辑器共用
+      ArtifactCards.tsx   # 消息下的预览卡片；图片平铺，其余开面板
+      ArtifactPreview.tsx # 右侧面板：按 kind 渲染 md/表格/代码/json/pdf/网页
       ContextMeter.tsx    # 功能区里的上下文用量：当前值、累计用量、估算口径
       AccessControl.tsx   # 功能区的审批模式：需审批 / 完全访问（按工作区持久化）
       ModelPicker.tsx     # 模型下拉、上下文上限、思考等级
-      LibraryView.tsx     # 能力库：标签页容器，目前是 MCP 服务器
+      LibraryView.tsx     # 能力库：标签页容器（MCP 服务器、技能）
       McpSettings.tsx     # MCP 页：服务器列表、连接测试、登录、行内编辑器
+      SkillsView.tsx      # 技能页：当前会话加载的技能、详情、诊断、重新读取
       SettingsDialog.tsx  # 系统设置弹窗：主题/模型/工作空间页面外壳
       ModelSettings.tsx   # 模型管理器：provider 设置、模型限制、拉取与导入
       TreeDialog.tsx      # 会话分支树：切换分支、可选的离开分支摘要
@@ -155,7 +188,7 @@ src/
       main.tsx
 ```
 
-无后端预览：`npm run dev:web` 后打开 <http://localhost:5173/mock.html>，`#dark` 看暗色，`#empty` 看空状态，`#stream` 回放一段流式回答（验证渲染与滚动），`#live` 停在一句未写完的回答上（看流式光标），`#thinking` 停在思考中（看思考动效与展开），`#running` 停在一次工具调用里（看运行中的行与实时输出），`#running#cycle` 每 1.8 秒切换一次当前步骤（看命令滚动）。
+无后端预览：`npm run dev:web` 后打开 <http://localhost:5173/mock.html>，`#dark` 看暗色，`#empty` 看空状态，`#stream` 回放一段流式回答（验证渲染与滚动），`#live` 停在一句未写完的回答上（看流式光标），`#thinking` 停在思考中（看思考动效与展开），`#running` 停在一次工具调用里（看运行中的行与实时输出），`#running#cycle` 每 1.8 秒切换一次当前步骤（看命令滚动），`#preview` 打开一张预览卡片用来看面板渲染（markdown、csv、代码是这一页自己提供的固定文件）。
 
 ## 接口
 
@@ -177,10 +210,12 @@ src/
 | POST | `/api/v1/sessions/:id/fork` | `{ entryId, position: "before"\|"at" }` 从消息分叉出新会话 |
 | GET | `/api/v1/sessions/:id/tree` | 扁平化的会话树（含活动分支、叶子、标签、子节点数） |
 | POST | `/api/v1/sessions/:id/navigate` | `{ entryId, summarize? }` 切换当前分支（要求空闲） |
-| POST | `/api/v1/sessions/:id/prompt` | `{ text, streamingBehavior?: "steer"\|"followUp", browserContext? }`，返回 202，回答走 SSE；`browserContext` 是标签元信息，正文不经过它 |
+| POST | `/api/v1/sessions/:id/prompt` | `{ text, images?: PromptImage[], streamingBehavior?: "steer"\|"followUp", browserContext? }`，返回 202，回答走 SSE；`text` 可以只带图片时为空；`browserContext` 是标签元信息，正文不经过它 |
+| GET | `/api/v1/sessions/:id/attachments/:entryId/:index` | 会话里某条消息的图片字节（`entryId` + 内容下标），带 ETag，不以 base64 进快照 |
+| GET | `/api/v1/sessions/:id/files?path=` | 预览面板读工作区文件；限制在会话 cwd 内，带 ETag，`&download=1` 强制下载 |
 | POST | `/api/v1/sessions/:id/abort` | 停止当前运行 |
-| POST | `/api/v1/sessions/:id/messages/:entryId/edit` | `{ content, resend? }`：`resend` 只回退到该消息之前，由页面随后发 prompt；`false` 只改写模型上下文 |
-| POST | `/api/v1/sessions/:id/messages/:entryId/regenerate` | 回退到该回答对应的用户消息，返回 `{ snapshot, prompt }`；页面随后发 prompt |
+| POST | `/api/v1/sessions/:id/messages/:entryId/edit` | `{ content, images?, resend? }`：`images` 是编辑后的附件集合；`resend` 只回退到该消息之前，由页面随后发 prompt；`false` 只改写模型上下文 |
+| POST | `/api/v1/sessions/:id/messages/:entryId/regenerate` | 回退到该回答对应的用户消息，返回 `{ snapshot, prompt, images? }`；页面随后发 prompt |
 | POST | `/api/v1/sessions/:id/messages/:entryId/omit` | 从模型上下文排除该消息，不删分支 |
 | POST | `/api/v1/sessions/:id/compact` | `{ instructions? }` 手动压缩上下文 |
 | POST | `/api/v1/sessions/:id/queue/clear` | 清空插话/排队消息 |
@@ -188,7 +223,7 @@ src/
 | GET | `/api/v1/sessions/:id/tools` | 只读诊断：列出工具与当前 active 状态 |
 | POST | `/api/v1/sessions/:id/trust` | `{ trusted }`：写入信任决定并重新加载资源 |
 | POST | `/api/v1/sessions/:id/full-access` | `{ enabled }`：按工作区开启/关闭完全访问（跳过所有工具审批），返回快照 |
-| GET | `/api/v1/sessions/:id/models` | `{ current, models[], providers[] }` |
+| GET | `/api/v1/sessions/:id/models` | `{ current, models[], providers[] }`；每个模型带 `images`，表示能否收图片 |
 | POST | `/api/v1/sessions/:id/model` | `{ provider, id, persist? }` |
 | POST | `/api/v1/sessions/:id/thinking` | `{ level, persist? }` |
 | POST | `/api/v1/sessions/:id/providers/:providerId/api-key` | `{ apiKey }`：走 provider 的 api-key 登录流程，写入 `auth.json` 并返回刷新后的模型列表 |
@@ -204,7 +239,7 @@ src/
 | GET | `/api/v1/sessions/:id/events` | 会话 SSE：`snapshot`，然后 `ui` 事件（`{ sessionId, seq, event }`），15 秒 `ping` |
 | GET | `/api/v1/events` | 全局 SSE：`{ kind: "sessions_changed"\|"session_status"\|"session_deleted" }` |
 
-`ui` 事件的 `kind`：`message`、`delta`、`message_end`、`tool_start`、`tool_update`、`tool_end`、`status`、`queue`、`retry`、`compaction`、`model`、`thinking`、`session`、`usage`、`approval`、`approval_resolved`、`reset`、`error`。
+`ui` 事件的 `kind`：`message`、`delta`、`message_end`、`tool_start`、`tool_update`、`tool_end`、`artifact`、`status`、`queue`、`retry`、`compaction`、`model`、`thinking`、`session`、`usage`、`approval`、`approval_resolved`、`reset`、`error`。
 
 快照是权威状态，`seq` 是单调序号。页面把 `snapshot.seq` 与已应用事件比较，较旧的快照不会覆盖较新的实时事件；`reset` 只触发重拉，不直接改消息。
 
@@ -223,7 +258,7 @@ src/
 ## 消息渲染
 
 - 助手正文走 Markdown（GFM）：标题、列表、表格、引用、代码块、链接。字号固定 14/22，标题最大 17px，层级靠字重与间距而不是大号字。
-- 用户消息与思考保持纯文本：用户输入不被当作 Markdown 解释，思考里的片段也不会被重新排版。
+- 用户消息与思考保持纯文本：用户输入不被当作 Markdown 解释，思考里的片段也不会被重新排版。用户消息里的图片渲染成缩略图，点击在新窗口打开原图。
 - 安全：模型输出中的 raw HTML 全部丢弃；链接只允许 http(s)/mailto/页内，外链新窗口打开；图片只允许 https 与 `data:image`。
 - 工具调用是“一步一行”的日志：中文动词（读取/运行/修改/搜索/查找/列出/调用）、目标、耗时；未知工具与 `mcp__*` 降级为原名加参数摘要。
 - 有输出的步骤可展开，失败行与短 diff 默认展开；输出块可滚动、可复制。
@@ -233,17 +268,17 @@ src/
 ## 已知限制
 
 - 单 cwd、单用户、无鉴权，只监听 loopback；全局会话列表仍只包含当前工作目录。
-- 页面不提供图片粘贴/附件、斜杠命令和 OAuth 登录；API Key 已可在系统设置中配置，OAuth 仍使用 CLI。
+- 页面不提供斜杠命令和 OAuth 登录；API Key 已可在系统设置中配置，OAuth 仍使用 CLI。
 - 浏览器面板只在桌面端可用；纯 web 启动不会注册 `browser_*` 工具，tool_search 也搜不到它们。
-- 代码块没有语法高亮；图片消息与工具截图在会话里仍投影为「[图片]」占位，截图不会内嵌预览。
+- 代码块没有语法高亮；工具结果里的截图仍投影为「[图片]」占位，没有缩略图（用户消息的图片有）。
 - 运行中的回合只存在于服务端内存：进程退出后，已落盘的消息还在，但当前回答不会继续；刷新页面会从快照恢复已完成的部分。
 - 自动重试/压缩状态是事件驱动的：页面在重试或压缩进行中才连上时，快照可能显示为空，直到下一个事件。
 
 ## 下一步
 
-1. 图片/附件：粘贴、缩略图、随 prompt 送入内核。
-2. 斜杠命令：把扩展命令接到页面输入条。
-3. 模型登录：OAuth 的最小流程（API Key 已支持）。
-4. 工具结果的图片预览：截图与 `[图片]` 占位改为缩略图。
+1. 斜杠命令：把扩展命令接到页面输入条。
+2. 模型登录：OAuth 的最小流程（API Key 已支持）。
+3. 工具结果的图片预览：截图与 `[图片]` 占位改为缩略图。
+4. 附件里除图片之外的文件（PDF、表格）：内核只收图片，文本类可以先读成文本再送。
 5. 语法高亮与大体量会话的虚拟滚动。
 6. 跨 cwd 的会话列表（`SessionManager.listAll`）与搜索。

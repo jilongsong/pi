@@ -7,11 +7,14 @@ import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 import type { ApprovalBroker } from "../approvals.ts";
 import type { AutomationRunContext } from "./automation.ts";
 import type { BrowserContextStore } from "./browser-context.ts";
+import type { TaskView } from "../tasks/index.ts";
 
 /** Services a provider may need when the session is created. */
 export interface HostToolContext {
 	readonly approvals: ApprovalBroker;
 	readonly browserContext: BrowserContextStore;
+	/** The session's task contract; the tasks extension publishes into it. */
+	readonly tasks: TaskView;
 	/** Present only while a background automation run owns the session. */
 	readonly runContext?: AutomationRunContext;
 }

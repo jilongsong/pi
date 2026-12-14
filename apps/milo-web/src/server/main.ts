@@ -1,5 +1,8 @@
 // The Node server: REST for commands, SSE for everything the agent emits.
 // Single user, loopback only. No auth in this version.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { statSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
@@ -38,11 +41,15 @@ import {
 	redirectUrlRequestSchema,
 } from "../contract/mcp.ts";
 import type { UiEvent } from "../contract/events.ts";
+import { mimeOf, resolveWorkspaceFile } from "./artifacts.ts";
 import { AutomationRunner } from "./automation-runner.ts";
 import { AutomationService } from "./automation-service.ts";
 import { AutomationStore } from "./automation-store.ts";
 import { AutomationScheduler } from "./scheduler.ts";
 import { McpSettings } from "./mcp-settings.ts";
+import { extensionToggleSchema } from "../contract/extensions.ts";
+import { Extensions } from "./extensions.ts";
+import { Skills } from "./skills.ts";
 import { SessionHost, type HostedSession } from "./session-host.ts";
 
 // The desktop shell launches this process with ELECTRON_RUN_AS_NODE=1. Keeping it
@@ -80,6 +87,13 @@ scheduler.start();
 // a session reads when it starts, so the settings page edits the files and then
 // asks the idle sessions to reload.
 const mcp = new McpSettings({ host, onChange: () => host.broadcastGlobal({ kind: "mcp_changed" }) });
+
+// Skills are files a session discovers when it starts, so the library reads the
+// open session's loader and offers the same reload the MCP page does.
+const skills = new Skills({ host });
+
+// Extensions are loaded when a session starts; the page reports that load.
+const extensions = new Extensions({ host });
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -240,10 +254,67 @@ app.post("/api/v1/sessions/:id/prompt", async (c) => {
 		// Missing context clears stale metadata from an earlier turn.
 		hosted.setBrowserContext(parseBrowserContextPayload(parsed.data.browserContext));
 		// Not awaited: the turn can run for minutes, the answer goes over SSE.
-		void hosted.prompt(parsed.data.text, parsed.data.streamingBehavior).catch((error: unknown) => {
-			hosted.broadcast({ kind: "error", message: errorMessage(error) });
-		});
+		void hosted
+			.prompt(parsed.data.text, parsed.data.images ?? [], parsed.data.streamingBehavior)
+			.catch((error: unknown) => {
+				hosted.broadcast({ kind: "error", message: errorMessage(error) });
+			});
 		return c.json({ ok: true }, 202);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+/**
+ * One image of the transcript. The snapshot hands the page an entry id and a
+ * block index, so the bytes are read back out of the session file the kernel
+ * already wrote: no second copy, and a reload never re-uploads anything.
+ */
+app.get("/api/v1/sessions/:id/attachments/:entryId/:index", async (c) => {
+	try {
+		const hosted = await host.ensure(c.req.param("id"));
+		const image = hosted.attachment(c.req.param("entryId"), Number(c.req.param("index")));
+		if (!image) return c.json({ error: "Unknown attachment" }, 404);
+		c.header("Content-Type", image.mimeType);
+		// Editing a message rewrites its content, so this URL is not immutable; the
+		// digest lets the browser revalidate instead of guessing a lifetime.
+		const etag = `"${createHash("sha256").update(image.data).digest("base64url").slice(0, 22)}"`;
+		c.header("ETag", etag);
+		c.header("Cache-Control", "no-cache");
+		if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+		return c.body(new Uint8Array(Buffer.from(image.data, "base64")));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+/** Larger files are streamed by the browser from disk, not handed to the page. */
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
+
+/**
+ * One workspace file, for the preview panel. Confined to the session cwd by
+ * resolveWorkspaceFile, so a path in a transcript cannot reach outside it.
+ */
+app.get("/api/v1/sessions/:id/files", async (c) => {
+	const requested = c.req.query("path");
+	if (!requested) return c.json({ error: "path is required" }, 400);
+	try {
+		const hosted = await host.ensure(c.req.param("id"));
+		const resolved = resolveWorkspaceFile(hosted.cwd, requested);
+		if (!resolved.ok) return c.json({ error: resolved.message }, 404);
+		if (resolved.size > MAX_FILE_BYTES) return c.json({ error: "文件太大，无法在页面里预览" }, 413);
+		const stats = statSync(resolved.absolutePath);
+		const etag = `"${stats.size.toString(36)}-${Math.floor(stats.mtimeMs).toString(36)}"`;
+		c.header("ETag", etag);
+		// The agent may rewrite the file after registering it, so let the browser revalidate.
+		c.header("Cache-Control", "no-cache");
+		if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+		const name = resolved.relativePath.split("/").pop() ?? "file";
+		const disposition = c.req.query("download") === "1" ? "attachment" : "inline";
+		c.header("Content-Type", mimeOf(resolved.absolutePath));
+		c.header("X-Content-Type-Options", "nosniff");
+		c.header("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(name)}`);
+		return c.body(new Uint8Array(readFileSync(resolved.absolutePath)));
 	} catch (error) {
 		return c.json({ error: errorMessage(error) }, 404);
 	}
@@ -271,6 +342,7 @@ app.post("/api/v1/sessions/:id/messages/:entryId/edit", async (c) => {
 			c.req.param("entryId"),
 			parsed.data.content,
 			parsed.data.resend ?? true,
+			parsed.data.images ?? [],
 		);
 		return c.json(snapshot);
 	} catch (error) {
@@ -565,8 +637,39 @@ app.post("/api/v1/mcp/logins/:id/redirect", async (c) => {
 
 app.delete("/api/v1/mcp/logins/:id", (c) => c.json({ cancelled: mcp.cancelLogin(c.req.param("id")) }));
 
-// Applies a changed `mcp.json` to the sessions that are not mid-run.
-app.post("/api/v1/mcp/reload", async (c) => c.json(await host.reloadSessions()));
+// Skills are read once per session, like `mcp.json`, so both resource pages apply
+// their file changes the same way: reload every session that is not mid-run.
+app.post("/api/v1/sessions/reload", async (c) => c.json(await host.reloadSessions()));
+
+// Skills ---------------------------------------------------------------------
+
+app.get("/api/v1/skills", async (c) => {
+	try {
+		return c.json(await skills.describe());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 500);
+	}
+});
+
+// Extensions -----------------------------------------------------------------
+
+app.get("/api/v1/extensions", async (c) => {
+	try {
+		return c.json(await extensions.describe());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 500);
+	}
+});
+
+app.post("/api/v1/extensions/toggle", async (c) => {
+	const parsed = extensionToggleSchema.safeParse(await c.req.json().catch(() => null));
+	if (!parsed.success) return c.json({ error: "请求格式不对" }, 400);
+	try {
+		return c.json(await extensions.setEnabled(parsed.data));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 500);
+	}
+});
 
 // Automations ----------------------------------------------------------------
 
@@ -648,9 +751,11 @@ app.post("/api/v1/session/prompt", async (c) => {
 	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
 	const hosted = await currentSession();
 	hosted.setBrowserContext(parseBrowserContextPayload(parsed.data.browserContext));
-	void hosted.prompt(parsed.data.text, parsed.data.streamingBehavior).catch((error: unknown) => {
-		hosted.broadcast({ kind: "error", message: errorMessage(error) });
-	});
+	void hosted
+		.prompt(parsed.data.text, parsed.data.images ?? [], parsed.data.streamingBehavior)
+		.catch((error: unknown) => {
+			hosted.broadcast({ kind: "error", message: errorMessage(error) });
+		});
 	return c.json({ ok: true }, 202);
 });
 

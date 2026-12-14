@@ -435,6 +435,7 @@ export function McpSettings({ active }: { active: boolean }) {
 									<ToolsTrigger server={server} />
 
 									<Switch
+										size="sm"
 										checked={server.enabled}
 										aria-label={`启用 ${server.name}`}
 										onCheckedChange={(enabled) => void toggleEnabled(server, enabled)}
@@ -738,7 +739,12 @@ function Editor({
 
 			<div className="flex items-center gap-3">
 				<div className="flex items-center gap-2">
-					<Switch checked={draft.enabled} aria-label="启用" onCheckedChange={(enabled) => patch({ enabled })} />
+					<Switch
+						size="sm"
+						checked={draft.enabled}
+						aria-label="启用"
+						onCheckedChange={(enabled) => patch({ enabled })}
+					/>
 					<span className="text-[11.5px] text-muted-foreground">启用</span>
 				</div>
 				<label className="flex min-w-0 flex-1 items-center gap-2">

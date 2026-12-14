@@ -21,6 +21,9 @@ import {
 	getAgentDir,
 	ModelRuntime,
 	ProjectTrustStore,
+	type LoadExtensionsResult,
+	type ResourceDiagnostic,
+	type Skill,
 	type SessionEntry,
 	SessionManager,
 	type SessionInfo,
@@ -32,6 +35,8 @@ import type {
 	ModelEdit,
 	ModelProviderPatch,
 	ModelSettingsResponse,
+	PromptImage,
+	RegenerateResponse,
 	RemoteModel,
 	ProjectsResponse,
 	SessionSnapshot,
@@ -43,6 +48,7 @@ import type {
 	TreeResponse,
 	Usage,
 } from "../contract/api.ts";
+import type { UiArtifact } from "../contract/artifacts.ts";
 import type { UiEvent, UiMessage, UiTool } from "../contract/events.ts";
 import type { AutomationRunContext } from "./tools/automation.ts";
 import { ApprovalBroker, type ApprovalDecision } from "./approvals.ts";
@@ -61,12 +67,17 @@ import {
 	restoreModelsJson,
 	writeModelsJson,
 } from "./model-settings.ts";
-import { EventProjector, firstUserText, toUiMessage } from "./project.ts";
+import { artifactFromDetails } from "./artifacts.ts";
+import { EventProjector, firstUserText, type ImageProjection, type StoredImage, toUiMessage } from "./project.ts";
 import { ProjectsStore, discoverSessionDirectories, pathKey } from "./projects.ts";
 import { applyBuiltinTools } from "./tools/allowlist.ts";
+import { TaskView } from "./tasks/index.ts";
 import { createHostExtensions } from "./tools/index.ts";
 import { BrowserContextStore } from "./tools/browser-context.ts";
 import type { HostExtensionProvider } from "./tools/types.ts";
+
+/** What the kernel can hand to a provider unchanged; anything else it must convert. */
+const SUPPORTED_IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 type KernelModel = {
 	provider: string;
@@ -75,6 +86,8 @@ type KernelModel = {
 	reasoning: boolean;
 	contextWindow: number;
 	maxTokens: number;
+	/** Modalities the model accepts, for example `["text", "image"]`. */
+	input: readonly string[];
 };
 
 export type HostEvent =
@@ -107,7 +120,13 @@ function recordedTime(value: unknown): number | undefined {
 	return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function projectHistory(sessionManager: SessionManager): UiMessage[] {
+function projectHistory(sessionManager: SessionManager): {
+	messages: UiMessage[];
+	/** Base64 bytes keyed by `<entryId>:<contentIndex>`, for the page's attachment route. */
+	images: Map<string, StoredImage>;
+	/** Documents registered by tool calls, keyed by the call that registered them. */
+	artifacts: Map<string, UiArtifact>;
+} {
 	// Display the transcript, not the model's compacted context: a reload must not
 	// make older turns disappear just because the context was compacted. Context
 	// edits still apply; omitted messages are skipped.
@@ -118,13 +137,20 @@ function projectHistory(sessionManager: SessionManager): UiMessage[] {
 	}
 
 	const messages: UiMessage[] = [];
+	const images = new Map<string, StoredImage>();
+	const artifacts = new Map<string, UiArtifact>();
+	const projection: ImageProjection = { kind: "history", images };
 	for (const entry of branch) {
 		const createdAt = recordedTime(entry.timestamp);
+		if (entry.type === "message" && entry.message.role === "toolResult") {
+			const artifact = artifactFromDetails(entry.message.details, String(entry.message.toolCallId ?? ""));
+			if (artifact) artifacts.set(artifact.toolCallId, artifact);
+		}
 		if (entry.type === "message") {
 			const replacement = edits.get(entry.id)?.replacement;
 			if (replacement === null) continue;
 			const record = replacement ? { ...entry.message, content: replacement.content } : entry.message;
-			const projected = toUiMessage(entry.id, record, createdAt, entry.id);
+			const projected = toUiMessage(entry.id, record, projection, { createdAt, entryId: entry.id });
 			if (projected) messages.push(projected);
 			continue;
 		}
@@ -140,13 +166,13 @@ function projectHistory(sessionManager: SessionManager): UiMessage[] {
 					display: true,
 					timestamp: createdAt,
 				},
-				createdAt,
-				entry.id,
+				projection,
+				{ createdAt, entryId: entry.id },
 			);
 			if (projected) messages.push(projected);
 		}
 	}
-	return messages;
+	return { messages, images, artifacts };
 }
 
 function titleOf(info: SessionInfo): string {
@@ -161,8 +187,37 @@ function toSummary(model: KernelModel, available: boolean) {
 		reasoning: model.reasoning,
 		contextWindow: model.contextWindow,
 		maxTokens: model.maxTokens,
+		images: model.input.includes("image"),
 		available,
 	};
+}
+
+/** The text block of an edited message, omitted when the user cleared the text. */
+function textBlocksOf(text: string): Array<{ type: "text"; text: string }> {
+	return text.trim().length > 0 ? [{ type: "text", text }] : [];
+}
+
+/**
+ * The page sends `{ data, mimeType }`; the kernel wants a typed block. Both the
+ * prompt and a context edit built from an edited message use it.
+ */
+function toImageBlocks(images: readonly PromptImage[]): Array<{ type: "image"; data: string; mimeType: string }> {
+	return images.map((image) => ({ type: "image", data: image.data, mimeType: image.mimeType }));
+}
+
+/** Images of a stored user message, for a prompt the page re-sends (regenerate). */
+function imagesFromContent(content: unknown): PromptImage[] {
+	if (!Array.isArray(content)) return [];
+	const images: PromptImage[] = [];
+	for (const part of content) {
+		if (!part || typeof part !== "object") continue;
+		const record = part as { type?: unknown; data?: unknown; mimeType?: unknown };
+		if (record.type !== "image" || typeof record.data !== "string") continue;
+		const mimeType = record.mimeType;
+		if (typeof mimeType !== "string" || !SUPPORTED_IMAGE_TYPES.includes(mimeType)) continue;
+		images.push({ data: record.data, mimeType: mimeType as PromptImage["mimeType"] });
+	}
+	return images;
 }
 
 function textFromContent(content: unknown): string {
@@ -248,12 +303,15 @@ export class HostedSession {
 	readonly broker: ApprovalBroker;
 	readonly host: SessionHost;
 	readonly browserContext: BrowserContextStore;
+	readonly tasks: TaskView;
 
 	#session: AgentSession;
 	#projector: EventProjector;
 	#unsubscribe: (() => void) | null = null;
 	#subscribers = new Set<Subscriber>();
 	#messages: UiMessage[] = [];
+	#images = new Map<string, StoredImage>();
+	#artifacts = new Map<string, UiArtifact>();
 	#tools = new Map<string, UiTool>();
 	#queue: { steering: string[]; followUp: string[] } = { steering: [], followUp: [] };
 	#retry: SessionSnapshot["retry"] = null;
@@ -271,16 +329,24 @@ export class HostedSession {
 		runtime: AgentSessionRuntime;
 		broker: ApprovalBroker;
 		browserContext: BrowserContextStore;
+		tasks: TaskView;
 	}) {
 		this.host = options.host;
 		this.runtime = options.runtime;
 		this.broker = options.broker;
 		this.browserContext = options.browserContext;
+		this.tasks = options.tasks;
+		// The extension publishes on every change; the page hears it as an event so a
+		// live update and a snapshot carry the same projection.
+		this.tasks.watch(() => this.broadcast({ kind: "tasks", task: this.tasks.task }));
 		this.#session = options.runtime.session;
 		this.id = this.#session.sessionId;
 		this.#projector = new EventProjector(this.id);
 		this.#name = this.#session.sessionName;
-		this.#messages = projectHistory(this.#session.sessionManager);
+		const history = projectHistory(this.#session.sessionManager);
+		this.#messages = history.messages;
+		this.#images = history.images;
+		this.#artifacts = history.artifacts;
 		this.#isStreaming = this.#session.isStreaming;
 		this.#queue = {
 			steering: [...this.#session.getSteeringMessages()],
@@ -402,12 +468,14 @@ export class HostedSession {
 			messages: this.#messages,
 			seq: this.#seq,
 			tools: [...this.#tools.values()],
+			artifacts: [...this.#artifacts.values()],
 			queue: this.#queue,
 			retry: this.#retry,
 			compaction: this.#compaction,
 			approvals: this.broker.pending(),
 			usage,
 			contextUsage: stats?.contextUsage ?? null,
+			task: this.tasks.task,
 			run: {
 				...(this.#runStartedAt === undefined ? {} : { startedAt: this.#runStartedAt }),
 				...(this.#currentMessageId === undefined ? {} : { currentMessageId: this.#currentMessageId }),
@@ -458,7 +526,10 @@ export class HostedSession {
 
 	reloadFromSession(reason: "navigate" | "edit" | "compact" | "trust"): void {
 		this.#projector = new EventProjector(this.id);
-		this.#messages = projectHistory(this.#session.sessionManager);
+		const history = projectHistory(this.#session.sessionManager);
+		this.#messages = history.messages;
+		this.#images = history.images;
+		this.#artifacts = history.artifacts;
 		this.#tools.clear();
 		this.#queue = {
 			steering: [...this.#session.getSteeringMessages()],
@@ -486,8 +557,23 @@ export class HostedSession {
 		this.browserContext.set(payload);
 	}
 
-	async prompt(text: string, streamingBehavior?: "steer" | "followUp"): Promise<void> {
-		await this.#session.prompt(text, { streamingBehavior });
+	/** Bytes of one transcript image; the page renders it from the attachments route. */
+	attachment(entryId: string, index: number): StoredImage | undefined {
+		return this.#images.get(`${entryId}:${index}`);
+	}
+
+	async prompt(
+		text: string,
+		images: readonly PromptImage[] = [],
+		streamingBehavior?: "steer" | "followUp",
+	): Promise<void> {
+		// The kernel normalizes (resizes, converts) and persists these; the page only
+		// hands over what the user attached.
+		const attachments = toImageBlocks(images);
+		await this.#session.prompt(text, {
+			...(attachments.length > 0 ? { images: attachments } : {}),
+			streamingBehavior,
+		});
 	}
 
 	async abort(): Promise<void> {
@@ -523,6 +609,10 @@ export class HostedSession {
 
 	#handle(event: AgentSessionEvent): void {
 		for (const uiEvent of this.#projector.project(event)) this.broadcast(uiEvent);
+		if (event.type === "tool_execution_end") {
+			const artifact = artifactFromDetails(event.result?.details, event.toolCallId);
+			if (artifact) this.broadcast({ kind: "artifact", artifact });
+		}
 		if (event.type === "message_end" && event.message.role === "assistant") this.#emitUsage();
 		if (event.type === "agent_settled") {
 			this.#isStreaming = false;
@@ -589,6 +679,10 @@ export class HostedSession {
 					? this.#messages.map((message) => (message.id === event.message.id ? event.message : message))
 					: [...this.#messages, event.message];
 				if (this.#currentMessageId === event.message.id) this.#currentMessageId = undefined;
+				return;
+			}
+			case "artifact": {
+				this.#artifacts.set(event.artifact.toolCallId, event.artifact);
 				return;
 			}
 			case "tool_start": {
@@ -1035,7 +1129,13 @@ export class SessionHost {
 		return { nodes, leafId: manager.getLeafId() };
 	}
 
-	async editMessage(id: string, entryId: string, content: string, resend: boolean): Promise<SessionSnapshot> {
+	async editMessage(
+		id: string,
+		entryId: string,
+		content: string,
+		resend: boolean,
+		images: readonly PromptImage[] = [],
+	): Promise<SessionSnapshot> {
 		const hosted = await this.ensure(id);
 		await this.#requireIdle(hosted);
 		const entry = hosted.session.sessionManager.getEntry(entryId);
@@ -1052,13 +1152,16 @@ export class SessionHost {
 			// into a message list the page is about to replace.
 			return hosted.snapshot();
 		}
-		hosted.session.sessionManager.appendContextEdit(entryId, { content });
+		// A message the user edited in place: the model must see exactly what the
+		// page shows, so the images it kept travel with the rewritten content.
+		const replacement = images.length > 0 ? [...textBlocksOf(content), ...toImageBlocks(images)] : content;
+		hosted.session.sessionManager.appendContextEdit(entryId, { content: replacement });
 		hosted.session.refreshContext();
 		hosted.reloadFromSession("edit");
 		return hosted.snapshot();
 	}
 
-	async regenerate(id: string, entryId: string): Promise<{ snapshot: SessionSnapshot; prompt: string }> {
+	async regenerate(id: string, entryId: string): Promise<RegenerateResponse> {
 		const hosted = await this.ensure(id);
 		await this.#requireIdle(hosted);
 		const manager = hosted.session.sessionManager;
@@ -1077,18 +1180,25 @@ export class SessionHost {
 		// Use the projected text, not the raw entry: a context edit may have
 		// rewritten this message and the model must see the edited version.
 		let userText = "";
+		let userImages: PromptImage[] = [];
 		for (const entry of manager.buildSessionProjection().entries) {
 			if (entry.sourceEntry.id !== userEntryId) continue;
 			for (const message of entry.messages) {
-				if (message.role === "user") userText = textFromContent(message.content);
+				if (message.role !== "user") continue;
+				userText = textFromContent(message.content);
+				userImages = imagesFromContent(message.content);
 			}
 		}
 		const result = await hosted.session.navigateTree(userEntryId);
 		if (result.cancelled) throw new Error("重新生成被取消。");
 		hosted.reloadFromSession("navigate");
 		const promptText = userText || result.editorText || "";
-		if (!promptText) throw new Error("这条用户消息没有文本可重发。");
-		return { snapshot: hosted.snapshot(), prompt: promptText };
+		if (!promptText && userImages.length === 0) throw new Error("这条用户消息没有内容可重发。");
+		return {
+			snapshot: hosted.snapshot(),
+			prompt: promptText,
+			...(userImages.length > 0 ? { images: userImages } : {}),
+		};
 	}
 
 	async omitMessage(id: string, entryId: string): Promise<SessionSnapshot> {
@@ -1350,6 +1460,21 @@ export class SessionHost {
 		return effective;
 	}
 
+	/**
+	 * The skills the session's resource loader holds, with its diagnostics. The
+	 * loader is the only place that knows what trust, settings, packages and the
+	 * project overlay produced, so the library reads it instead of rescanning.
+	 */
+	async skills(id: string): Promise<{ skills: Skill[]; diagnostics: ResourceDiagnostic[] }> {
+		const hosted = await this.ensure(id);
+		return hosted.session.resourceLoader.getSkills();
+	}
+
+	async extensions(id: string): Promise<LoadExtensionsResult> {
+		const hosted = await this.ensure(id);
+		return hosted.session.resourceLoader.getExtensions();
+	}
+
 	async tools(id: string): Promise<ToolInfo[]> {
 		const hosted = await this.ensure(id);
 		const active = new Set(hosted.session.getActiveToolNames());
@@ -1498,12 +1623,13 @@ export class SessionHost {
 				: null,
 		);
 		const browserContext = new BrowserContextStore();
-		const runtime = await createAgentSessionRuntime(this.#factory(broker, browserContext, runContext), {
+		const tasks = new TaskView();
+		const runtime = await createAgentSessionRuntime(this.#factory(broker, browserContext, tasks, runContext), {
 			cwd: manager.getCwd(),
 			agentDir: getAgentDir(),
 			sessionManager: manager,
 		});
-		hosted = new HostedSession({ host: this, runtime, broker, browserContext });
+		hosted = new HostedSession({ host: this, runtime, broker, browserContext, tasks });
 		this.#sessions.set(id, hosted);
 		try {
 			await hosted.initialize();
@@ -1573,6 +1699,7 @@ export class SessionHost {
 	#factory(
 		broker: ApprovalBroker,
 		browserContext: BrowserContextStore,
+		tasks: TaskView,
 		runContext: AutomationRunContext | undefined,
 	): CreateAgentSessionRuntimeFactory {
 		return async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
@@ -1586,7 +1713,7 @@ export class SessionHost {
 				},
 				resourceLoaderOptions: {
 					extensionFactories: createHostExtensions(
-						{ approvals: broker, browserContext, ...(runContext ? { runContext } : {}) },
+						{ approvals: broker, browserContext, tasks, ...(runContext ? { runContext } : {}) },
 						this.#extensionProviders,
 					),
 				},

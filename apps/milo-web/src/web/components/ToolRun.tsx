@@ -32,6 +32,7 @@ const VERBS: Record<string, string> = {
 	shell: "运行",
 	grep: "搜索",
 	search: "搜索",
+	preview_file: "预览",
 	find: "查找",
 	ls: "列出",
 	list: "列出",
