@@ -138,8 +138,7 @@ function createFakePanel() {
 
 async function withBridge(run) {
   const panel = createFakePanel();
-  // 这些用例验证的是桥的转发语义，不涉及授权闸，故显式放开（默认是关）
-  const bridge = createBrowserBridge({ panel, token: 'test-token', log: () => {}, aiReadEnabled: true });
+  const bridge = createBrowserBridge({ panel, token: 'test-token', log: () => {} });
   const endpoint = await bridge.start();
   try {
     await run({ panel, bridge, endpoint });
@@ -216,14 +215,17 @@ describe('browser-bridge 分发', () => {
       await fetch(`${endpoint.url}/click`, {
         method: 'POST',
         headers: auth,
-        body: JSON.stringify({ selector: '#go', text: '登录' }),
+        body: JSON.stringify({ selector: '#go', text: '登录', nth: 1, realClick: true }),
       });
       await fetch(`${endpoint.url}/type`, {
         method: 'POST',
         headers: auth,
         body: JSON.stringify({ selector: '#q', text: 'hello', submit: true }),
       });
-      expect(panel.calls).toContainEqual(['click', { selector: '#go', text: '登录' }]);
+      expect(panel.calls).toContainEqual([
+        'click',
+        { selector: '#go', text: '登录', nth: 1, realClick: true },
+      ]);
       expect(panel.calls).toContainEqual(['type', { selector: '#q', text: 'hello', submit: true }]);
     });
   });
@@ -427,7 +429,7 @@ describe('browser-bridge 分发', () => {
     panel.open = async () => {
       throw new Error('boom');
     };
-    const bridge = createBrowserBridge({ panel, token: 't', log: () => {}, aiReadEnabled: true });
+    const bridge = createBrowserBridge({ panel, token: 't', log: () => {} });
     const endpoint = await bridge.start();
     try {
       const res = await fetch(`${endpoint.url}/open`, {
@@ -443,80 +445,10 @@ describe('browser-bridge 分发', () => {
   });
 });
 
-describe('AI 读取授权闸', () => {
-  it('默认关闭：任何浏览器动作都被 403 拦下且带 AI_DISABLED', async () => {
-    const panel = createFakePanel();
-    const bridge = createBrowserBridge({ panel, token: 't', log: () => {} });
-    const endpoint = await bridge.start();
-    try {
-      const res = await fetch(`${endpoint.url}/snapshot`, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer t' },
-        body: JSON.stringify({}),
-      });
-      expect(res.status).toBe(403);
-      const body = await res.json();
-      expect(body.ok).toBe(false);
-      expect(body.error.code).toBe('AI_DISABLED');
-      // 且确实没有下达到面板（拦截是真的，不是只换了状态码）
-      expect(panel.calls).toEqual([]);
-    } finally {
-      await bridge.stop();
-    }
-  });
-
-  it('HTTP 无提权路径：/ai-read 不存在（404）', async () => {
-    // 本功能的安全底线：bridge token 会注入 agent 子进程
-    //（buildBrowserBridgeEnv → AGENT_BROWSER_TOKEN），
-    // 若授权能走 HTTP，被拦的 agent 就能自己 POST 一下解开闸。
-    const panel = createFakePanel();
-    const bridge = createBrowserBridge({ panel, token: 't', log: () => {} });
-    const endpoint = await bridge.start();
-    try {
-      const res = await fetch(`${endpoint.url}/ai-read`, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer t' },
-        body: JSON.stringify({ enabled: true }),
-      });
-      expect(res.status).toBe(404);
-      expect((await res.json()).error.code).toBe('not-found');
-
-      // 且状态确实没被改变
-      const stillBlocked = await fetch(`${endpoint.url}/state`, {
-        headers: { Authorization: 'Bearer t' },
-      });
-      expect(stillBlocked.status).toBe(403);
-    } finally {
-      await bridge.stop();
-    }
-  });
-
-  it('进程内 setAiRead 可开启与关闭，并即时生效', async () => {
-    const panel = createFakePanel();
-    const bridge = createBrowserBridge({ panel, token: 't', log: () => {} });
-    const endpoint = await bridge.start();
-    try {
-      expect(bridge.setAiRead(true)).toEqual({ enabled: true });
-      // 用 /state 验证放行：它在 ALLOWED_WHEN_CLOSED 里，不会与「面板未打开」混淆
-      const ok = await fetch(`${endpoint.url}/state`, {
-        headers: { Authorization: 'Bearer t' },
-      });
-      expect(ok.status).toBe(200);
-
-      expect(bridge.setAiRead(false)).toEqual({ enabled: false });
-      const blocked = await fetch(`${endpoint.url}/state`, {
-        headers: { Authorization: 'Bearer t' },
-      });
-      expect(blocked.status).toBe(403);
-      expect((await blocked.json()).error.code).toBe('AI_DISABLED');
-    } finally {
-      await bridge.stop();
-    }
-  });
-
+describe('自动展开开关', () => {
   it('revealOnly 的 /open 受 autoReveal 开关约束，显式 open 不受影响', async () => {
     const panel = createFakePanel();
-    const bridge = createBrowserBridge({ panel, token: 't', log: () => {}, aiReadEnabled: true });
+    const bridge = createBrowserBridge({ panel, token: 't', log: () => {} });
     const endpoint = await bridge.start();
     const post = (body) =>
       fetch(`${endpoint.url}/open`, {
@@ -544,25 +476,9 @@ describe('AI 读取授权闸', () => {
     }
   });
 
-  it('只认明确的 true：字符串 / 缺失值都按关闭处理', async () => {
+  it('健康检查只返回 ready', async () => {
     const panel = createFakePanel();
-    const bridge = createBrowserBridge({ panel, token: 't', log: () => {}, aiReadEnabled: true });
-    const endpoint = await bridge.start();
-    try {
-      expect(bridge.setAiRead('false')).toEqual({ enabled: false });
-      const res = await fetch(`${endpoint.url}/state`, {
-        headers: { Authorization: 'Bearer t' },
-      });
-      expect(res.status).toBe(403);
-    } finally {
-      await bridge.stop();
-    }
-  });
-
-  it('健康检查不泄露授权状态', async () => {
-    // 持有 token 的调用方不该能从 /health 探到「现在能不能读」
-    const panel = createFakePanel();
-    const bridge = createBrowserBridge({ panel, token: 't', log: () => {}, aiReadEnabled: true });
+    const bridge = createBrowserBridge({ panel, token: 't', log: () => {} });
     const endpoint = await bridge.start();
     try {
       const res = await fetch(`${endpoint.url}/health`, {

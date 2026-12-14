@@ -8,7 +8,7 @@ It has two control planes on purpose:
 | Plane | Caller | Transport | Authorization |
 |---|---|---|---|
 | UI | the human (tabs, address bar, back/forward) | Electron IPC | none, the user is acting |
-| Agent | tools / models | loopback HTTP on `127.0.0.1` + one-time bearer token | AI-read switch, off by default |
+| Agent | tools / models | loopback HTTP on `127.0.0.1` + one-time bearer token | Bearer token only |
 
 The page is a native view, so it is not a DOM element: the renderer reports a placeholder
 rectangle, and the main process positions the view over it.
@@ -63,7 +63,7 @@ as the preload call:
 | `set-bounds` | `setBounds(rect, container)`; pass the sender window's content size as `container` |
 | `freeze` | `freeze()` |
 | `tab-open` / `tab-close` / `tab-activate` / `tab-close-all` / `tabs` | `openTab` / `closeTab` / `activateTab` / `closeAll` / `listTabs` |
-| `ai-read` / `auto-reveal` | process-local `setAiRead` / `setAutoReveal` (never expose these over HTTP) |
+| `auto-reveal` | process-local `setAutoReveal` (never expose this over HTTP) |
 
 `setBounds` needs the window content size of the **sender**, otherwise a second window
 clamps the rectangle against the wrong container:
@@ -90,6 +90,10 @@ contextBridge.exposeInMainWorld("agentBrowser", {
 The renderer reads `window.agentBrowser.browser`. Use `createBrowserPreloadApi({ ipcRenderer, prefix })`
 if you register channels under another prefix; `createBrowserChannels(prefix)` gives the
 matching names for the main process.
+
+If the host window uses `sandbox: true`, the preload cannot require arbitrary modules. Inline
+the small API (the channel names are stable) or bundle it into the preload; it only needs
+`ipcRenderer.invoke` and `ipcRenderer.on` / `off`.
 
 ## 3. Renderer
 
@@ -126,7 +130,9 @@ Optional props:
 	shortcuts={[{ label: "GitHub", url: "https://github.com", hint: "code" }]}
 	searchBase="https://www.google.com/search?q="
 	labels={{ closeAllConfirmAction: "全部关闭" }}
-	// api={myApi} store={myStore} preferences={{ aiRead, autoReveal }}
+	topInset={52} // reserve room for a frameless window's controls
+	className="bg-surface" // match the host's panel surface
+	// api={myApi} store={myStore} preferences={{ autoReveal }}
 />
 ```
 
@@ -155,10 +161,8 @@ if (!endpoint) {
 The client is framework-free; wrap these methods into whatever tool format the agent uses.
 Failures throw `BrowserBridgeError` with `code`, `status` and `retryable`:
 
-- `browser-not-open` (`409`): the retry logic already probes the panel, reveals a hidden
-  panel once (unless the user disabled auto-reveal), and fails with an actionable message
-  when no tab exists or a `tabId` is gone.
-- `AI_DISABLED` (`403`): the user turned AI reading off. Do not retry.
+- `browser-not-open` (`409`): no tab exists. A collapsed panel still has live tabs and keeps
+  working; call `browser_open` to reveal it or open a page.
 - `AUTO_REVEAL_DISABLED` (`403`): the panel is hidden and the user forbade automatic reveal.
 
 `resolveBridgeFromEnv(env, prefix)` accepts a custom prefix for a second, isolated browser.
@@ -175,9 +179,9 @@ Failures throw `BrowserBridgeError` with `code`, `status` and `retryable`:
    the following freeze capture a 0x0 image.
 4. **Only the active tab gets real bounds**, and `about:blank` gets none; otherwise the DOM
    new-tab page never shows.
-5. **Authorization is process-local.** `setAiRead` / `setAutoReveal` must not become HTTP
-   endpoints: the bridge token lives in the agent process, so an HTTP switch would let a
-   blocked agent unblock itself.
+5. **Panel reveal policy is process-local.** `setAutoReveal` must not become an HTTP
+   endpoint: the bridge token lives in the agent process, so a tool could otherwise
+   override the user's "do not auto-reveal" preference.
 6. **Navigation is split.** Direct navigation (address bar, `open`/`navigate`) may open local
    `file://` paths; page-initiated navigation only gets `http(s)` and `about:blank`.
 7. **Views are sandboxed** (`sandbox`, `contextIsolation`, no node) and `evaluate` keeps its

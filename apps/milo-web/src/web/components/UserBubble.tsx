@@ -5,6 +5,7 @@ import { Copy, EyeOff, GitBranch, ListTree, Pencil } from "lucide-react";
 import { useState } from "react";
 import type { UiMessage } from "../../contract/events.ts";
 import { editMessage, omitMessage, sendPrompt } from "../api.ts";
+import { currentBrowserContext } from "../lib/browser-context.ts";
 import { useSessionActions } from "../lib/useSessionActions.ts";
 import { useStore } from "../store.ts";
 import { Button } from "../ui/components/button.tsx";
@@ -48,7 +49,7 @@ export function UserBubble({ message, onOpenBranch }: { message: UiMessage; onOp
 		setBusy(true);
 		try {
 			loadCurrent(await editMessage(sessionId, entryId, draft, resend));
-			if (resend) await sendPrompt(sessionId, draft);
+			if (resend) await sendPrompt(sessionId, draft, undefined, currentBrowserContext());
 			setEditing(false);
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
@@ -71,8 +72,8 @@ export function UserBubble({ message, onOpenBranch }: { message: UiMessage; onOp
 
 	return (
 		<>
-			<div className="group/user mb-7 flex flex-col items-end gap-1">
-				<div className="max-w-[76%] whitespace-pre-wrap break-words rounded-[20px] rounded-br-[6px] border border-border bg-card px-3.5 py-2.5 text-[14px] leading-[22px] tracking-[-0.003em] shadow-sm backdrop-blur-2xl">
+			<div className="group/user animate-rise mb-7 flex flex-col items-end gap-1">
+				<div className="max-w-[76%] whitespace-pre-wrap break-words rounded-[18px] rounded-br-[6px] bg-secondary px-3.5 py-2.5 text-[14px] leading-[22px] tracking-[-0.003em]">
 					{text}
 				</div>
 				<div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/user:opacity-100">

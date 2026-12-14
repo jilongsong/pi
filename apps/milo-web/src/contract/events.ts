@@ -28,6 +28,8 @@ export const uiMessageSchema = z.object({
 	createdAt: z.number(),
 	/** Provider/runtime failure for this message (auth, network, rate limit). */
 	error: z.string().optional(),
+	/** True when the user stopped the turn; the error text is not a failure then. */
+	aborted: z.boolean().optional(),
 });
 export type UiMessage = z.infer<typeof uiMessageSchema>;
 
@@ -164,6 +166,8 @@ export const uiEventSchema = z.discriminatedUnion("kind", [
 	/** A tool call is waiting for the user's decision. */
 	z.object({ kind: z.literal("approval"), approval: uiApprovalSchema }),
 	z.object({ kind: z.literal("approval_resolved"), id: z.string() }),
+	/** The workspace switched its blanket allow on or off; every open page follows. */
+	z.object({ kind: z.literal("full_access"), enabled: z.boolean() }),
 	/** The active session changed shape: refetch the snapshot (and, for create/delete, the list). */
 	z.object({
 		kind: z.literal("reset"),

@@ -24,7 +24,6 @@ function createBrowserPreloadApi(options = {}) {
     forward: () => invoke(channels.forward),
     reload: () => invoke(channels.reload),
     getState: () => invoke(channels.state),
-    setAiRead: (enabled) => invoke(channels.aiRead, enabled),
     setAutoReveal: (enabled) => invoke(channels.autoReveal, enabled),
     setBounds: (rect) => invoke(channels.setBounds, { rect }),
     freeze: () => invoke(channels.freeze),

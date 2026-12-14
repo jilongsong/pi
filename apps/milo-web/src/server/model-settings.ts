@@ -88,6 +88,29 @@ export async function restoreModelsJson(text: string | undefined): Promise<void>
 	await writeFile(modelsJsonPath(), text, "utf-8");
 }
 
+/** Write a new provider entry into models.json; a provider that already exists is a caller error. */
+export function createProviderEntry(
+	config: RawConfig,
+	providerId: string,
+	fields: { name?: string; api: string; baseUrl: string },
+): void {
+	if (Object.hasOwn(config.providers, providerId)) {
+		throw new Error(`Provider ${providerId} is already defined in models.json`);
+	}
+	config.providers[providerId] = {
+		...(fields.name ? { name: fields.name } : {}),
+		api: fields.api,
+		baseUrl: fields.baseUrl,
+	};
+}
+
+/** Remove a provider's models.json entry, resetting a builtin's overrides; false when there was none. */
+export function removeProviderEntry(config: RawConfig, providerId: string): boolean {
+	if (!Object.hasOwn(config.providers, providerId)) return false;
+	delete config.providers[providerId];
+	return true;
+}
+
 export function applyProviderPatch(config: RawConfig, providerId: string, patch: ModelProviderPatch): void {
 	const provider = config.providers[providerId] ?? (config.providers[providerId] = {});
 	for (const key of ["name", "baseUrl", "api"] as const) {

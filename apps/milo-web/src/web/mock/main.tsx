@@ -1,8 +1,14 @@
 // Entry for mock.html: seeds the store and renders the real layout, no server.
 // #dark forces the dark theme, #empty renders the empty state, #stream replays
 // the last answer in bursts so the smoothed streaming renderer can be reviewed.
+// #live freezes mid-answer (breathing caret), #thinking freezes on reasoning
+// (shimmer line), #running stops inside a tool call (live row and output); the
+// last three keep isStreaming true so the motion can be inspected.
+import "@fontsource-variable/instrument-sans";
+import "@fontsource-variable/spline-sans-mono";
 import { createRoot } from "react-dom/client";
 import "../styles.css";
+import type { UiTool } from "../../contract/events.ts";
 import { Workspace } from "../components/Workspace.tsx";
 import { useStore } from "../store.ts";
 import { mockMessages, mockTools } from "./fixture.ts";
@@ -14,6 +20,9 @@ const cwd = "F:\\workspace\\pi\\apps\\milo-web";
 const now = Date.now();
 
 const streamMode = hash.includes("stream");
+const liveMode = hash.includes("live");
+const thinkingMode = hash.includes("thinking");
+const runningMode = hash.includes("running");
 const STREAM_ID = "m8";
 const streamTarget =
 	mockMessages
@@ -38,13 +47,90 @@ const streamSeed = mockMessages.map((message) => {
 		: base;
 });
 
+// #live: the answer stops partway through, so the caret sits on real prose.
+const liveSeed = mockMessages.map((message) =>
+	message.id === STREAM_ID
+		? {
+				...message,
+				createdAt: now - 1800,
+				blocks: message.blocks.map((block) =>
+					block.type === "text"
+						? { ...block, text: block.text.slice(0, Math.floor(block.text.length * 0.45)) }
+						: block,
+				),
+			}
+		: message,
+);
+
+// #thinking: the last turn is still reasoning; the thinking entry renders live.
+const thinkingSeed = mockMessages.map((message) =>
+	message.id === STREAM_ID
+		? {
+				...message,
+				createdAt: now - 1800,
+				blocks: [
+					{
+						type: "thinking" as const,
+						text: "顶栏已经安静下来，接下来要确认工具日志在深色下的对比度，再把思考的入口写成一个会呼吸的提示，而不是三个跳动的点。回看刚才那一版，问题出在选择器作用在每一个段落上，而不是最后一段，所以每段都挂了一个光标；把它整个拿掉之后，行尾干净了不少。",
+					},
+				],
+			}
+		: message,
+);
+
+// #running: the last turn is mid tool call, so live rows and output can be seen.
+const runningSeed = [
+	...mockMessages.filter((message) => message.id === "m5").map((message) => ({ ...message, createdAt: now - 5000 })),
+	...mockMessages.filter((message) => message.id === "m6").map((message) => ({ ...message, createdAt: now - 3200 })),
+	{
+		id: "m7",
+		role: "toolResult" as const,
+		createdAt: now - 900,
+		blocks: [
+			{ type: "toolResult" as const, toolCallId: "t7", isError: false, text: "Wrote 4 lines to src/web/components/Markdown.tsx." },
+		],
+	},
+];
+const runningTools: Record<string, UiTool> = {
+	t6: {
+		toolCallId: "t6",
+		toolName: "bash",
+		state: "running",
+		startedAt: now - 2600,
+		output: "vite v8.4.2 building client environment for production...\ntransforming (1245) src/web/components/ToolRun.tsx",
+	},
+};
+// #running#cycle hands the run to the next step every 1.8s, so the ticker can be
+// watched instead of guessed.
+const runningToolsNext: Record<string, UiTool> = {
+	...runningTools,
+	t6: { toolCallId: "t6", toolName: "bash", state: "ok", startedAt: now - 4400, durationMs: 1800 },
+	t7: {
+		toolCallId: "t7",
+		toolName: "write",
+		state: "running",
+		startedAt: now - 400,
+		output: "Wrote 4 lines to src/web/components/Markdown.tsx.",
+	},
+};
+
 useStore.setState({
-	messages: hash.includes("empty") ? [] : streamMode ? streamSeed : mockMessages,
-	tools: mockTools,
+	messages: hash.includes("empty")
+		? []
+		: streamMode
+			? streamSeed
+			: liveMode
+				? liveSeed
+				: thinkingMode
+					? thinkingSeed
+					: runningMode
+						? runningSeed
+						: mockMessages,
+	tools: runningMode ? runningTools : mockTools,
 	cwd,
 	model: "claude-sonnet-4-5",
 	modelProvider: "anthropic",
-	isStreaming: streamMode,
+	isStreaming: streamMode || liveMode || thinkingMode || runningMode,
 	connection: "open",
 	sessionId: "mock-current",
 	sessionName: "更安静的 agent 界面",
@@ -102,7 +188,7 @@ useStore.setState({
 	],
 	thinkingLevel: "medium",
 	availableThinkingLevels: ["off", "low", "medium", "high"],
-	providers: [{ id: "anthropic", configured: true, modelCount: 1 }],
+	providers: [{ id: "anthropic", configured: true, custom: false, modelCount: 1 }],
 	models: [
 		{
 			provider: "anthropic",
@@ -117,6 +203,14 @@ useStore.setState({
 });
 
 createRoot(document.getElementById("root") as HTMLElement).render(<Workspace />);
+
+if (runningMode && hash.includes("cycle")) {
+	let flip = false;
+	window.setInterval(() => {
+		flip = !flip;
+		useStore.setState({ tools: flip ? runningToolsNext : runningTools });
+	}, 1800);
+}
 
 if (streamMode) {
 	let shown = "";

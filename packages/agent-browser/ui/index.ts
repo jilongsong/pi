@@ -20,7 +20,6 @@ export { BrowserWindow } from "./browser-window.tsx";
 export type { BrowserWindowProps } from "./browser-window.tsx";
 export { cn } from "./cn.ts";
 export {
-	aiReadPreference,
 	autoRevealPreference,
 	type BrowserLabels,
 	DEFAULT_LABELS,

@@ -18,7 +18,6 @@ function createBrowserChannels(prefix = DEFAULT_PREFIX) {
     forward: `${prefix}:forward`,
     reload: `${prefix}:reload`,
     state: `${prefix}:state`,
-    aiRead: `${prefix}:ai-read`,
     autoReveal: `${prefix}:auto-reveal`,
     setBounds: `${prefix}:set-bounds`,
     freeze: `${prefix}:freeze`,

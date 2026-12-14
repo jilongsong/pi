@@ -2,12 +2,15 @@
 // light field, and every consecutive tool call collapsed into a single run.
 // Thinking never splits a run: it was the reason the same two headers repeated
 // between every step.
-import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, ListTree, RefreshCw } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, ListTree, RefreshCw, Square } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { UiBlock, UiMessage } from "../../contract/events.ts";
 import { regenerate, sendPrompt } from "../api.ts";
+import { currentBrowserContext } from "../lib/browser-context.ts";
 import { useSessionActions } from "../lib/useSessionActions.ts";
+import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
+import { Bot } from "./Bot.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { ToolRun, type ToolStep } from "./ToolRun.tsx";
 
@@ -110,6 +113,8 @@ function AssistantTurnView({
 	const blocks = messages.flatMap((message) => message.blocks);
 	const { thinking, segments } = buildTurn(blocks, results, tools);
 	const error = messages.find((message) => message.error)?.error;
+	// A turn the user stopped is not a failure: it gets a quiet line instead.
+	const aborted = messages.some((message) => message.aborted);
 	const lastBlock = messages[messages.length - 1]?.blocks.at(-1);
 	// Still producing reasoning: show one animated line instead of the finished entry.
 	const thinkingLive = streaming && lastBlock?.type === "thinking";
@@ -131,7 +136,7 @@ function AssistantTurnView({
 		try {
 			const result = await regenerate(sessionId, entryId);
 			loadCurrent(result.snapshot);
-			await sendPrompt(sessionId, result.prompt);
+			await sendPrompt(sessionId, result.prompt, undefined, currentBrowserContext());
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		}
@@ -148,28 +153,35 @@ function AssistantTurnView({
 	};
 
 	return (
-		<div className="group/turn relative mb-8">
-			<div className="space-y-2.5">
-				{thinking.length > 0 ? <Thinking parts={thinking} live={thinkingLive} /> : null}
+		<div className="group/turn animate-rise relative mb-8">
+			<div className="space-y-2">
+				{thinking.length > 0 ? (
+					<Thinking parts={thinking} live={thinkingLive} elapsed={elapsed} />
+				) : null}
 				{segments.map((segment, index) =>
 					segment.kind === "prose" ? (
-						<Markdown key={index} text={segment.text} />
+						<div key={index}>
+							<Markdown text={segment.text} />
+						</div>
 					) : (
 						<ToolRun key={index} steps={segment.steps} />
 					),
 				)}
 			</div>
 
-			{streaming ? <StreamingDots /> : null}
+				{aborted ? (
+					<div className="mt-3 flex items-center gap-1.5 text-[12px] leading-5 text-muted-foreground">
+						<Square className="size-2.5 shrink-0 fill-current" />
+						已停止
+					</div>
+				) : error ? (
+					<div className="mt-3 flex items-start gap-2 text-[12.5px] leading-5 text-destructive-text">
+						<AlertTriangle className="mt-[3px] size-3.5 shrink-0" />
+						<span className="break-words">{error}</span>
+					</div>
+				) : null}
 
-			{error ? (
-				<div className="mt-3 flex items-start gap-2 text-[12.5px] leading-5 text-destructive-text">
-					<AlertTriangle className="mt-[3px] size-3.5 shrink-0" />
-					<span className="break-words">{error}</span>
-				</div>
-			) : null}
-
-			{elapsed !== null && elapsed > 0 ? (
+			{thinking.length === 0 && elapsed !== null && elapsed > 0 ? (
 				<div className="mt-2 text-[11px] leading-4 tabular-nums text-muted-foreground">
 					用时 {formatElapsed(elapsed)}
 				</div>
@@ -289,31 +301,92 @@ function sameTurn(prev: AssistantTurnProps, next: AssistantTurnProps): boolean {
 
 export const AssistantTurn = memo(AssistantTurnView, sameTurn);
 
-function Thinking({ parts, live }: { parts: string[]; live: boolean }) {
-	if (live) {
-		return (
-			<div className="flex h-5 items-center gap-1.5 text-[12px] leading-5 text-muted-foreground">
-				<span>思考中</span>
-				<span className="flex items-center gap-[3px]">
-					<span className="size-[3px] animate-pulse rounded-full bg-muted-foreground/70" />
-					<span className="size-[3px] animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:160ms]" />
-					<span className="size-[3px] animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:320ms]" />
-				</span>
-			</div>
-		);
-	}
-
+function Thinking({
+	parts,
+	live,
+	elapsed,
+}: {
+	parts: string[];
+	live: boolean;
+	elapsed: number | null;
+}) {
+	const [open, setOpen] = useState(false);
+	const body = parts.join("\n\n");
 	return (
-		<details className="group/think">
-			<summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
-				<ChevronRight className="size-3 transition-transform group-open/think:rotate-90" />
-				思考{parts.length > 1 ? ` · ${parts.length} 段` : ""}
-			</summary>
-			<div className="mt-1.5 max-h-60 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-border pl-3 text-[13px] leading-[21px] text-muted-foreground">
-				{parts.join("\n\n")}
+		<div>
+			<button
+				type="button"
+				onClick={() => setOpen((value) => !value)}
+				aria-expanded={open}
+				className="flex h-7 w-full max-w-full items-center gap-1.5 rounded-md pr-1 text-left text-[12px] leading-5 text-muted-foreground transition-colors duration-150 hover:text-foreground"
+			>
+				{live ? (
+					<Bot variant="plain" mood="thinking" className="size-[18px] shrink-0 text-foreground" />
+				) : (
+					<Bot variant="plain" className="size-[18px] shrink-0 text-muted-foreground" />
+				)}
+				{live ? (
+					<>
+						<ThinkingStream text={body} />
+						{elapsed !== null && elapsed > 0 ? (
+							<span className="shrink-0 tabular-nums text-muted-foreground/55">
+								{formatCompactElapsed(elapsed)}
+							</span>
+						) : null}
+					</>
+				) : (
+					<span className="min-w-0 flex-1 truncate">
+						思考完成{elapsed !== null && elapsed > 0 ? `，用了 ${formatThinkingSeconds(elapsed)}` : ""}
+					</span>
+				)}
+				<ChevronRight
+					className={cn(
+						"size-3 shrink-0 text-muted-foreground/60 transition-transform duration-200 ease-standard",
+						open && "rotate-90",
+					)}
+				/>
+			</button>
+			<div className="disclose" data-open={open}>
+				<div>
+					<div className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-border pb-0.5 pl-3 text-[13px] leading-[21px] text-muted-foreground">
+						{body}
+					</div>
+				</div>
 			</div>
-		</details>
+		</div>
 	);
+}
+
+/**
+ * A live thought on one line: the tail of the reasoning, pinned to the newest
+ * text. The left edge fades so it reads as a line that keeps going, while the
+ * right edge stays sharp because the newest words arrive there.
+ */
+function ThinkingStream({ text }: { text: string }) {
+	const ref = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const element = ref.current;
+		if (element) element.scrollLeft = element.scrollWidth;
+	}, [text]);
+	return (
+		<div ref={ref} className="thinking-stream">
+			<span className="inline-block">{text}</span>
+		</div>
+	);
+}
+
+/** Live thinking time in the row: "8s", "1m 20s". */
+function formatCompactElapsed(ms: number): string {
+	const seconds = Math.max(1, Math.round(ms / 1000));
+	if (seconds < 60) return `${seconds}s`;
+	return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+/** Finished thinking time in prose: "8 秒", "1 分 20 秒". */
+function formatThinkingSeconds(ms: number): string {
+	const seconds = Math.max(1, Math.round(ms / 1000));
+	if (seconds < 60) return `${seconds} 秒`;
+	return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
 }
 
 function useElapsed(
@@ -340,14 +413,4 @@ function formatElapsed(ms: number): string {
 	if (seconds < 60) return `${seconds.toFixed(1)}s`;
 	const minutes = Math.floor(seconds / 60);
 	return `${minutes}m ${Math.round(seconds % 60)}s`;
-}
-
-function StreamingDots() {
-	return (
-		<div className="flex gap-1 py-1">
-			<span className="size-[5px] animate-pulse rounded-full bg-muted-foreground/40" />
-			<span className="size-[5px] animate-pulse rounded-full bg-muted-foreground/40 [animation-delay:160ms]" />
-			<span className="size-[5px] animate-pulse rounded-full bg-muted-foreground/40 [animation-delay:320ms]" />
-		</div>
-	);
 }

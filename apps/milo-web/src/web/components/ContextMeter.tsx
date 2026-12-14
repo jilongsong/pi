@@ -52,23 +52,22 @@ export function ContextMeter() {
 	const title = `上下文 ${formatTokens(context.tokens)} / ${formatTokens(context.contextWindow)} tokens`;
 
 	return (
-		<Popover>
-			<PopoverTrigger asChild>
-				<button
-					type="button"
-					aria-label="上下文用量"
-					title={title}
-					className="flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-[11px] leading-4 text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground"
-				>
-					<Gauge className={cn("size-3.5 shrink-0", tone)} />
-					<span className={cn("font-mono tabular-nums", tone)}>
-						{percent === null ? "—" : `${Math.round(percent)}%`}
-					</span>
-					<span className="font-mono tabular-nums text-muted-foreground/70">
-						{formatTokens(context.tokens)}/{formatTokens(context.contextWindow)}
-					</span>
-				</button>
-			</PopoverTrigger>
+		<>
+			<span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border/70" />
+			<Popover>
+				<PopoverTrigger asChild>
+					<button
+						type="button"
+						aria-label="上下文用量"
+						title={title}
+						className="flex h-7 shrink-0 items-center gap-1.5 px-1 text-[11px] leading-4 text-muted-foreground transition-colors hover:text-foreground"
+					>
+						<Gauge className={cn("size-3.5 shrink-0", tone)} />
+						<span className={cn("font-mono tabular-nums", tone)}>
+							{percent === null ? "—" : `${Math.round(percent)}%`}
+						</span>
+					</button>
+				</PopoverTrigger>
 			<PopoverContent side="top" align="start" className="w-64 p-3">
 				<div className="flex items-baseline justify-between gap-3">
 					<span className="text-[12px] font-medium leading-5">上下文用量</span>
@@ -112,5 +111,6 @@ export function ContextMeter() {
 
 			</PopoverContent>
 		</Popover>
+		</>
 	);
 }

@@ -13,13 +13,16 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
+	CreateProviderRequest,
 	ModelSettingsModel,
 	ModelSettingsProvider,
 	ModelSettingsResponse,
 	RemoteModel,
 } from "../../contract/api.ts";
 import {
+	createModelProvider,
 	deleteModelConfig,
+	deleteModelProvider,
 	editModelConfig,
 	fetchModelSettings,
 	fetchModels,
@@ -53,6 +56,26 @@ type Draft = {
 
 const DEFAULT_CONTEXT = "128000";
 const DEFAULT_MAX_TOKENS = "16384";
+
+// The kernel's KnownApi values (packages/ai/src/types.ts). A saved value outside
+// this list still shows in the select so the user can see and fix it.
+const PROVIDER_APIS = [
+	"openai-completions",
+	"openai-responses",
+	"azure-openai-responses",
+	"openai-codex-responses",
+	"anthropic-messages",
+	"mistral-conversations",
+	"bedrock-converse-stream",
+	"google-generative-ai",
+	"google-vertex",
+] as const;
+
+function apiOptions(current: string): readonly string[] {
+	return (PROVIDER_APIS as readonly string[]).includes(current) || current.length === 0
+		? PROVIDER_APIS
+		: [...PROVIDER_APIS, current];
+}
 
 function toDraft(model?: ModelSettingsModel): Draft {
 	return {
@@ -89,6 +112,9 @@ export function ModelSettings({ active }: { active: boolean }) {
 	const [search, setSearch] = useState("");
 	const [providerOpen, setProviderOpen] = useState(false);
 	const [providerDraft, setProviderDraft] = useState({ name: "", baseUrl: "", api: "" });
+	const [creating, setCreating] = useState(false);
+	const [newProvider, setNewProvider] = useState<CreateProviderRequest>({ id: "", name: "", api: "openai-completions", baseUrl: "" });
+	const [confirmDeleteProvider, setConfirmDeleteProvider] = useState(false);
 	const [editor, setEditor] = useState<ModelSettingsModel | "new" | null>(null);
 	const [apiKey, setApiKey] = useState("");
 	const [editingKey, setEditingKey] = useState(false);
@@ -123,9 +149,9 @@ export function ModelSettings({ active }: { active: boolean }) {
 	);
 
 	const applySettings = useCallback((response: ModelSettingsResponse) => {
-		// The settings page manages only the allowlisted providers; the rest of the
-		// kernel catalog stays hidden even though the kernel still knows it.
-		setProviders(response.providers.filter((entry) => isAllowedProvider(entry.id)));
+		// Allowlisted builtins and every provider defined in models.json reach the page;
+		// the rest of the kernel catalog stays hidden even though the kernel still knows it.
+		setProviders(response.providers.filter((entry) => isAllowedProvider(entry.id, entry.custom)));
 	}, []);
 
 	const loadSettings = useCallback(async () => {
@@ -178,13 +204,18 @@ export function ModelSettings({ active }: { active: boolean }) {
 		setRemote(null);
 		setSelectedRemote(new Set());
 		setEditor(null);
+		setCreating(false);
+		setConfirmDeleteProvider(false);
 		setError(null);
-		setNotice(null);
+		// Notice is not cleared here: submitNewProvider and removeProvider switch the
+		// selected provider and set their notice in the same batch.
 	}, [providerId]);
 
 	const chooseProvider = (id: string): void => {
 		setProviderId(id);
 		setProviderOpen(false);
+		setError(null);
+		setNotice(null);
 	};
 
 	const saveProvider = async (): Promise<void> => {
@@ -204,6 +235,60 @@ export function ModelSettings({ active }: { active: boolean }) {
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
+			setBusy(false);
+		}
+	};
+
+	const submitNewProvider = async (): Promise<void> => {
+		if (busy) return;
+		const id = newProvider.id.trim();
+		const baseUrl = newProvider.baseUrl.trim();
+		if (id.length === 0) {
+			setError("供应商 ID 不能为空");
+			return;
+		}
+		if (baseUrl.length === 0) {
+			setError("Base URL 不能为空");
+			return;
+		}
+		setBusy(true);
+		setError(null);
+		setNotice(null);
+		try {
+			const response = await createModelProvider({ ...newProvider, id, baseUrl });
+			applySettings(response);
+			setCreating(false);
+			setNewProvider({ id: "", name: "", api: "openai-completions", baseUrl: "" });
+			setProviderId(id);
+			setNotice(`已创建提供方 ${id}，接下来保存凭证并添加模型`);
+			await refreshModelList();
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : String(cause));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const removeProvider = async (): Promise<void> => {
+		if (!provider || busy) return;
+		setBusy(true);
+		setError(null);
+		setNotice(null);
+		try {
+			const response = await deleteModelProvider(provider.id);
+			const remaining = response.providers.filter((entry) => isAllowedProvider(entry.id, entry.custom));
+			setProviders(remaining);
+			setProviderId(remaining[0]?.id ?? "");
+			setNotice(
+				remaining.some((entry) => entry.id === provider.id)
+					? "已重置该提供方的覆盖设置，内置模型恢复默认"
+					: "提供方已删除",
+			);
+			await refreshModelList();
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : String(cause));
+		} finally {
+			setConfirmDeleteProvider(false);
 			setBusy(false);
 		}
 	};
@@ -392,13 +477,106 @@ export function ModelSettings({ active }: { active: boolean }) {
 				) : null}
 				<button
 					type="button"
-					onClick={() => setProviderOpen((value) => !value)}
+					onClick={() => {
+						setCreating((value) => !value);
+						setProviderOpen(false);
+					}}
 					className="flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
 				>
-					<ChevronDown className={cn("size-3.5 transition-transform", providerOpen ? "rotate-180" : "")} />
-					提供方设置
+					<Plus className="size-3.5" />
+					新建供应商
 				</button>
+				{provider ? (
+					<button
+						type="button"
+						onClick={() => {
+							setProviderOpen((value) => !value);
+							setCreating(false);
+						}}
+						className="flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+					>
+						<ChevronDown className={cn("size-3.5 transition-transform", providerOpen ? "rotate-180" : "")} />
+						提供方设置
+					</button>
+				) : null}
 			</div>
+
+			{creating ? (
+				<div className="rounded-[14px] border border-primary/25 bg-primary/[0.025] p-3">
+					<div className="flex items-center gap-2">
+						<span className="text-[11.5px] font-medium">新建供应商</span>
+						<button
+							type="button"
+							onClick={() => setCreating(false)}
+							aria-label="取消新建"
+							className="ml-auto grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-secondary"
+						>
+							<X className="size-3" />
+						</button>
+					</div>
+					<div className="mt-2 grid gap-2 sm:grid-cols-2">
+						<label className="space-y-1">
+							<span className="text-[10.5px] text-muted-foreground">供应商 ID</span>
+							<input
+								value={newProvider.id}
+								onChange={(event) => setNewProvider((draft) => ({ ...draft, id: event.target.value }))}
+								placeholder="my-provider"
+								className="h-8 w-full rounded-lg border border-border/80 bg-background px-2.5 font-mono text-[11px] outline-none focus:shadow-[0_0_0_3px_rgba(0,113,227,0.12)]"
+							/>
+						</label>
+						<label className="space-y-1">
+							<span className="text-[10.5px] text-muted-foreground">显示名称</span>
+							<input
+								value={newProvider.name}
+								onChange={(event) => setNewProvider((draft) => ({ ...draft, name: event.target.value }))}
+								placeholder="留空使用 ID"
+								className="h-8 w-full rounded-lg border border-border/80 bg-background px-2.5 text-[11.5px] outline-none focus:shadow-[0_0_0_3px_rgba(0,113,227,0.12)]"
+							/>
+						</label>
+						<label className="space-y-1">
+							<span className="text-[10.5px] text-muted-foreground">API 协议</span>
+							<Select
+								value={newProvider.api}
+								onValueChange={(value) => setNewProvider((draft) => ({ ...draft, api: value }))}
+							>
+								<SelectTrigger className="h-8 w-full rounded-lg border border-border/80 bg-background font-mono text-[11px]">
+									<SelectValue placeholder="选择协议" />
+								</SelectTrigger>
+								<SelectContent>
+									{apiOptions(newProvider.api).map((api) => (
+										<SelectItem key={api} value={api} className="font-mono text-[11px]">
+											{api}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</label>
+						<label className="space-y-1">
+							<span className="text-[10.5px] text-muted-foreground">Base URL</span>
+							<input
+								value={newProvider.baseUrl}
+								onChange={(event) => setNewProvider((draft) => ({ ...draft, baseUrl: event.target.value }))}
+								placeholder="https://api.example.com/v1"
+								className="h-8 w-full rounded-lg border border-border/80 bg-background px-2.5 font-mono text-[11px] outline-none focus:shadow-[0_0_0_3px_rgba(0,113,227,0.12)]"
+							/>
+						</label>
+					</div>
+					<div className="mt-2 flex items-center justify-between gap-3">
+						<p className="text-[10px] leading-4 text-muted-foreground/70">
+							创建后写入 models.json，然后保存凭证并添加模型。
+						</p>
+						<button
+							type="button"
+							disabled={busy || newProvider.id.trim().length === 0 || newProvider.baseUrl.trim().length === 0}
+							onClick={() => void submitNewProvider()}
+							className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-[11.5px] font-medium text-primary-foreground transition-all hover:brightness-110 disabled:bg-secondary disabled:text-muted-foreground/60"
+						>
+							{busy ? <Loader2 className="size-3 animate-spin" /> : null}
+							创建
+						</button>
+					</div>
+				</div>
+			) : null}
 
 			{providerOpen && provider ? (
 				<div className="rounded-[14px] border border-border/70 p-3">
@@ -414,12 +592,21 @@ export function ModelSettings({ active }: { active: boolean }) {
 						</label>
 						<label className="space-y-1">
 							<span className="text-[10.5px] text-muted-foreground">API 协议</span>
-							<input
+							<Select
 								value={providerDraft.api}
-								onChange={(event) => setProviderDraft((draft) => ({ ...draft, api: event.target.value }))}
-								placeholder="openai-completions"
-								className="h-8 w-full rounded-lg border border-border/80 bg-background px-2.5 font-mono text-[11px] outline-none focus:shadow-[0_0_0_3px_rgba(0,113,227,0.12)]"
-							/>
+								onValueChange={(value) => setProviderDraft((draft) => ({ ...draft, api: value }))}
+							>
+								<SelectTrigger className="h-8 w-full rounded-lg border border-border/80 bg-background font-mono text-[11px]">
+									<SelectValue placeholder="使用默认协议" />
+								</SelectTrigger>
+								<SelectContent>
+									{apiOptions(providerDraft.api).map((api) => (
+										<SelectItem key={api} value={api} className="font-mono text-[11px]">
+											{api}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
 						</label>
 						<label className="space-y-1 sm:col-span-2">
 							<span className="text-[10.5px] text-muted-foreground">Base URL</span>
@@ -435,15 +622,31 @@ export function ModelSettings({ active }: { active: boolean }) {
 						<p className="text-[10px] leading-4 text-muted-foreground/70">
 							留空使用内置默认值；保存后写入 models.json{provider.custom ? "" : " 的 provider 覆盖"}。
 						</p>
-						<button
-							type="button"
-							disabled={busy}
-							onClick={() => void saveProvider()}
-							className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-[11.5px] font-medium text-primary-foreground transition-all hover:brightness-110 disabled:bg-secondary disabled:text-muted-foreground/60"
-						>
-							{busy ? <Loader2 className="size-3 animate-spin" /> : null}
-							保存设置
-						</button>
+						<div className="flex shrink-0 items-center gap-1.5">
+							{provider.custom ? (
+								<button
+									type="button"
+									disabled={busy}
+									onClick={() => {
+										if (confirmDeleteProvider) void removeProvider();
+										else setConfirmDeleteProvider(true);
+									}}
+									className="flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+								>
+									<Trash2 className="size-3" />
+									{confirmDeleteProvider ? "确认删除" : "删除供应商"}
+								</button>
+							) : null}
+							<button
+								type="button"
+								disabled={busy}
+								onClick={() => void saveProvider()}
+								className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-[11.5px] font-medium text-primary-foreground transition-all hover:brightness-110 disabled:bg-secondary disabled:text-muted-foreground/60"
+							>
+								{busy ? <Loader2 className="size-3 animate-spin" /> : null}
+								保存设置
+							</button>
+						</div>
 					</div>
 				</div>
 			) : null}

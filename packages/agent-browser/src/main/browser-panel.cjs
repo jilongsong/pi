@@ -26,6 +26,7 @@
  */
 
 const { createBrowserChannels } = require('./channels.cjs');
+const { buildPageBlocksScript } = require('./page-blocks-script.cjs');
 
 /** Default channel names; hosts that need their own namespace pass a prefix to createBrowserChannels(). */
 const DEFAULT_CHANNELS = createBrowserChannels();
@@ -504,11 +505,6 @@ function buildSnapshotScript(options = MAX_SNAPSHOT_ELEMENTS) {
   };
 })()
 `;
-
-// 页面切块脚本已拆到 ./page-blocks-script.cjs：
-// ① 它 ~240 行、内含 5 个嵌套函数，混在面板里既难读也难定位；
-// ② 拆出去后不依赖 electron，可直接单测（page-blocks-script.test.cjs）。
-const { buildPageBlocksScript } = require('./page-blocks-script.cjs');
 
 }
 
@@ -1510,25 +1506,8 @@ function createBrowserPanel(options = {}) {
   /** 内容区矩形：由渲染进程上报（标签条 + 工具栏之下） */
   let contentBounds = { x: 0, y: 0, width: 0, height: 0, visible: false };
 
-  /**
-   * 渲染层是否上报过 bounds。
-   *
-   * 用来区分「从未上报」（壳刚启动 / 还没布局）与「用户明确收起」（上报了 visible:false）：
-   * 前者不能当成收起，否则 browser_open 到首次上报之间那一帧会被误判成 409；
-   * 后者必须当成收起，否则用户点关闭后 AI 仍能读页面——界面安静、背后仍在读。
-   */
-  let boundsReported = false;
   /** session 网络钩子的退订函数（同一 panel 只挂一次） */
   let networkUnsubscribe = null;
-
-  /**
-   * AI 是否被允许读取本浏览器（与 bridge 的闸同一个含义）。
-   *
-   * 为什么 panel 也要知道：元信息采集（正文字符数 + h1/h2 标题）本身也是一次「读页面」。
-   * 如果只在 bridge 拦，用户关掉开关后主进程照样解析页面结构并广播，
-   * 那就和「关了就什么都没读」的承诺对不上——授权边界应当在采集这一步就收口。
-   */
-  let aiReadEnabled = options.aiReadEnabled === true;
 
   function isAlive(tab) {
     return Boolean(tab && tab.view && tab.view.webContents && !tab.view.webContents.isDestroyed());
@@ -1704,8 +1683,7 @@ function createBrowserPanel(options = {}) {
    * 感知条宁可显示「体量未知」，也不能因为采集失败就把报错弹到用户面前。
    */
   async function collectTabMeta(tab) {
-    // 未授权就什么都不读：连体量与标题也不采
-    if (!aiReadEnabled || !isAlive(tab)) return;
+    if (!isAlive(tab)) return;
     try {
       const meta = await tab.view.webContents.executeJavaScript(TAB_META_SCRIPT, true);
       if (!meta || typeof meta.chars !== 'number') return;
@@ -2029,7 +2007,6 @@ function createBrowserPanel(options = {}) {
 
   function setBounds(rect, container) {
     contentBounds = clampBounds(rect, container);
-    boundsReported = true;
     syncBounds();
     emitState();
     return getState();
@@ -2730,26 +2707,6 @@ function createBrowserPanel(options = {}) {
   }
 
   return {
-    /**
-     * 切换 AI 读取授权。
-     * 开启时补采一次当前活动页：用户在此之前已经打开的页面不会有 did-finish-load 事件了。
-     */
-    setAiRead(enabled) {
-      aiReadEnabled = enabled === true;
-      if (aiReadEnabled) {
-        // 开启时补采：之前已打开的页面不会再有 did-finish-load
-        const tab = activeTab();
-        if (tab) void collectTabMeta(tab);
-      } else {
-        // 关闭时清空已采元信息：否则下次开启会先看到上一页残留的旧体量
-        for (const tab of tabs.values()) {
-          tab.chars = null;
-          tab.headings = [];
-        }
-        emitState();
-      }
-      return { enabled: aiReadEnabled };
-    },
     // 标签
     openTab,
     closeTab,
@@ -2769,11 +2726,12 @@ function createBrowserPanel(options = {}) {
     setHostWindow,
     getState,
     /**
-     * 浏览器是否「开着」：除了有标签，还要求渲染层最近一次上报是可见的。
-     * 关闭面板只隐藏视图、不销毁标签，所以必须把可见性算进来，
-     * 否则用户以为关掉了，agent 还能读到页面（与感知条的可见性判据对齐）。
+     * 浏览器是否可用：有标签就算可用。
+     *
+     * 面板收起只把视图收敛成 0 尺寸，页面和 webContents 仍然活着。
+     * 折叠是布局状态，不是能力开关：读、点、输入、切标签都应继续工作。
      */
-    isOpen: () => tabs.size > 0 && (!boundsReported || contentBounds.visible),
+    isOpen: () => tabs.size > 0,
     // 激活标签上的操作原语
     evaluate,
     getText,

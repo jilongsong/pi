@@ -1,8 +1,9 @@
-// Per-session actions: rename, export and delete. The delete dialog names what
-// will be lost and refuses to pretend the running turn survives.
-import { Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+// Per-session actions: rename, compact, export and delete. The delete dialog
+// names what will be lost and refuses to pretend the running turn survives.
+import { Download, Layers, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { SessionSummary } from "../../contract/api.ts";
+import { compactSession } from "../api.ts";
 import {
 	Dialog,
 	DialogContent,
@@ -25,16 +26,32 @@ import { Button } from "../ui/components/button.tsx";
 import { Input } from "../ui/components/input.tsx";
 import { useSessionActions } from "../lib/useSessionActions.ts";
 import { cn } from "../lib/utils.ts";
+import { useStore } from "../store.ts";
 
 export function SessionMenu({ session, className }: { session: SessionSummary; className?: string }) {
 	const { busy, rename, remove, download } = useSessionActions();
+	const loadCurrent = useStore((state) => state.loadCurrent);
+	const setError = useStore((state) => state.setError);
 	const [renaming, setRenaming] = useState(false);
 	const [deleting, setDeleting] = useState(false);
+	const [compacting, setCompacting] = useState(false);
 	const [name, setName] = useState(session.title);
 
 	const openRename = (): void => {
 		setName(session.title);
 		setRenaming(true);
+	};
+
+	const compact = async (): Promise<void> => {
+		if (compacting) return;
+		setCompacting(true);
+		try {
+			loadCurrent(await compactSession(session.id));
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : String(cause));
+		} finally {
+			setCompacting(false);
+		}
 	};
 
 	return (
@@ -58,6 +75,14 @@ export function SessionMenu({ session, className }: { session: SessionSummary; c
 					<DropdownMenuItem onSelect={openRename}>
 						<Pencil />
 						重命名
+					</DropdownMenuItem>
+					<DropdownMenuItem
+						disabled={compacting || session.running}
+						onSelect={() => void compact()}
+						title={session.running ? "运行中不能压缩，先停止当前回合。" : "把较早的上下文总结成一段，释放窗口"}
+					>
+						<Layers />
+						压缩上下文
 					</DropdownMenuItem>
 					<DropdownMenuSub>
 						<DropdownMenuSubTrigger>

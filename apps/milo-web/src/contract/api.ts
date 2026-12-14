@@ -55,6 +55,8 @@ export const sessionSnapshotSchema = z.object({
 	projectTrusted: z.boolean(),
 	/** True when the project has no trust decision yet and is running untrusted. */
 	trustRequired: z.boolean(),
+	/** True when this workspace skips every tool approval (persisted per workspace). */
+	fullAccess: z.boolean(),
 });
 export type SessionSnapshot = z.infer<typeof sessionSnapshotSchema>;
 
@@ -93,6 +95,11 @@ export const promptRequestSchema = z.object({
 	text: z.string().min(1),
 	/** Required when streaming: "steer" interrupts, "followUp" waits. */
 	streamingBehavior: z.enum(["steer", "followUp"]).optional(),
+	/**
+	 * Browser tab metadata for this turn. Unknown here on purpose: the server
+	 * validates it with agent-browser's parser before it reaches the prompt.
+	 */
+	browserContext: z.unknown().optional(),
 });
 export type PromptRequest = z.infer<typeof promptRequestSchema>;
 
@@ -133,15 +140,15 @@ export const approvalDecisionSchema = z.object({
 });
 export type ApprovalDecision = z.infer<typeof approvalDecisionSchema>["decision"];
 
-export const setToolsRequestSchema = z.object({
-	names: z.array(z.string()),
-});
-export type SetToolsRequest = z.infer<typeof setToolsRequestSchema>;
-
 export const trustRequestSchema = z.object({
 	trusted: z.boolean(),
 });
 export type TrustRequest = z.infer<typeof trustRequestSchema>;
+
+export const fullAccessRequestSchema = z.object({
+	enabled: z.boolean(),
+});
+export type FullAccessRequest = z.infer<typeof fullAccessRequestSchema>;
 
 /** One model the kernel can run, as the page needs it: identity, limits, and whether auth is configured. */
 export const modelSummarySchema = z.object({
@@ -164,6 +171,8 @@ export const providerStatusSchema = z.object({
 	source: z.string().optional(),
 	/** Credential label, e.g. the environment variable name. */
 	label: z.string().optional(),
+	/** True when this provider has an entry in models.json; the page always surfaces these. */
+	custom: z.boolean(),
 	modelCount: z.number(),
 });
 export type ProviderStatus = z.infer<typeof providerStatusSchema>;
@@ -234,6 +243,18 @@ export const modelProviderPatchSchema = z.object({
 });
 export type ModelProviderPatch = z.infer<typeof modelProviderPatchSchema>;
 
+/** A new provider is written to models.json; the kernel needs api and baseUrl to compose it. */
+export const createProviderRequestSchema = z.object({
+	id: z
+		.string()
+		.trim()
+		.regex(/^[A-Za-z][A-Za-z0-9._-]{0,63}$/, "Provider ID must start with a letter and use only letters, digits, dot, underscore, or dash"),
+	name: z.string().trim().max(120).optional(),
+	api: z.string().trim().min(1),
+	baseUrl: z.string().trim().min(1),
+});
+export type CreateProviderRequest = z.infer<typeof createProviderRequestSchema>;
+
 export const modelEditSchema = z.object({
 	name: z.string().optional(),
 	contextWindow: z.number().int().positive().optional(),
@@ -274,6 +295,12 @@ export const toolInfoSchema = z.object({
 	name: z.string(),
 	description: z.string().optional(),
 	active: z.boolean(),
+	/** How the model reaches the tool; direct tools are declared when active. */
+	exposure: z.enum(["direct", "model-only", "codemode", "deferred", "hidden"]).optional(),
+	/** Namespace used by codemode and tool_search, for example "browser". */
+	namespace: z.string().optional(),
+	/** Synthetic path such as `builtin:read`, `<inline:browser>`, or an extension file. */
+	source: z.string().optional(),
 });
 export type ToolInfo = z.infer<typeof toolInfoSchema>;
 
@@ -315,5 +342,11 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("sessions_changed") }),
 	z.object({ kind: z.literal("session_status"), id: z.string(), running: z.boolean() }),
 	z.object({ kind: z.literal("session_deleted"), id: z.string() }),
+	// Automations live beside sessions: the page refreshes its list when one runs
+	// or is edited, and re-reads the scheduler status with it.
+	z.object({
+		kind: z.literal("automation_changed"),
+		reason: z.enum(["created", "updated", "deleted", "run", "scheduler"]),
+	}),
 ]);
 export type HostEvent = z.infer<typeof hostEventSchema>;

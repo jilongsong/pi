@@ -8,9 +8,90 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "start": "electron .",
-    "test": "node --test \"test/*.test.mjs\""
+    "build:server": "node scripts/build-server.mjs",
+    "build:web": "npm --workspace @earendil-works/milo-web run build",
+    "build": "npm run icon && npm run build:web && npm run build:server",
+    "dist": "npm run build && electron-builder --win nsis",
+    "dist:dir": "npm run build && electron-builder --dir",
+    "test": "node --test \"test/*.test.mjs\"",
+    "icon": "node scripts/make-icon.mjs"
+  },
+  "dependencies": {
+    "agent-browser": "0.1.0"
   },
   "devDependencies": {
-    "electron": "45.7.0"
-  }
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.earendil.milo",
+    "productName": "Milo",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/server",
+        "to": "server",
+        "filter": [
+          "server.mjs",
+          "package.json"
+        ]
+      },
+      {
+        "from": "vendor/server/node_modules",
+        "to": "server/node_modules"
+      },
+      {
+        "from": "../milo-web/dist",
+        "to": "web"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      },
+      {
+        "from": "../../packages/agent-browser",
+        "to": "agent-browser",
+        "filter": [
+          "src/**/*",
+          "package.json"
+        ]
+      }
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "npmRebuild": false,
+    "electronLanguages": [
+      "zh-CN"
+    ],
+    "compression": "maximum",
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Milo"
+    }
+  },
+  "description": "Milo desktop shell: one window, one local agent server",
+  "author": "Earendil Works"
 }

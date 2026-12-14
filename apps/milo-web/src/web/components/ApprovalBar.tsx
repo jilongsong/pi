@@ -31,9 +31,9 @@ export function ApprovalBar() {
 	};
 
 	return (
-		<div className="mb-2 rounded-[14px] border border-running-text/30 bg-running-text/5 p-3">
+		<div className="animate-rise mb-2 rounded-[14px] border border-primary/25 bg-accent/50 px-3 py-2.5">
 			<div className="flex items-start gap-2">
-				<ShieldAlert className="mt-0.5 size-4 shrink-0 text-running-text" />
+				<ShieldAlert className="mt-0.5 size-4 shrink-0 text-primary" />
 				<div className="min-w-0 flex-1">
 					<div className="flex items-baseline gap-2">
 						<span className="text-[13px] font-medium leading-5">需要确认工具调用</span>

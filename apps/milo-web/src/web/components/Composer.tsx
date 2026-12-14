@@ -1,11 +1,14 @@
 // The composer is the page's anchor: one glass slab in flow under the thread.
 // It grows to six lines, keeps IME input safe, and turns send into stop while
 // the session is running.
-import { AlertCircle, ArrowUp, ListPlus, Square } from "lucide-react";
+import { BrowserContextBar } from "agent-browser/ui";
+import { AlertCircle, ArrowUp, ListPlus, Loader2, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { abortTurn, sendPrompt } from "../api.ts";
+import { abortTurn, fetchSnapshot, sendPrompt } from "../api.ts";
+import { currentBrowserContext } from "../lib/browser-context.ts";
 import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
+import { AccessControl } from "./AccessControl.tsx";
 import { ApprovalBar } from "./ApprovalBar.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
@@ -31,6 +34,34 @@ export function Composer() {
 	const input = useRef<HTMLTextAreaElement>(null);
 	const [composing, setComposing] = useState(false);
 	const [sending, setSending] = useState(false);
+	const [stopping, setStopping] = useState(false);
+
+	// Stop feedback ends when the session settles; the timer covers a turn that
+	// never reports back, so the button cannot stay stuck on "stopping".
+	useEffect(() => {
+		if (!isStreaming) setStopping(false);
+	}, [isStreaming]);
+	useEffect(() => {
+		if (!stopping) return;
+		const timer = window.setTimeout(() => setStopping(false), 5000);
+		return () => window.clearTimeout(timer);
+	}, [stopping]);
+
+	const stop = async (): Promise<void> => {
+		if (stopping || !sessionId) return;
+		setStopping(true);
+		try {
+			await abortTurn(sessionId);
+		} catch (cause) {
+			setStopping(false);
+			setError(cause instanceof Error ? cause.message : String(cause));
+			// A stale session id (the server restarted, the session was deleted) cannot
+			// be aborted; reloading what the page shows is the only way back in sync.
+			void fetchSnapshot(sessionId)
+				.then((snapshot) => useStore.getState().load(snapshot))
+				.catch(() => undefined);
+		}
+	};
 
 	// Height follows content up to six lines; scrolls after that.
 	useEffect(() => {
@@ -46,7 +77,12 @@ export function Composer() {
 		setSending(true);
 		setDraft("");
 		try {
-			await sendPrompt(sessionId, value, isStreaming ? (steerMode ? "steer" : "followUp") : undefined);
+			await sendPrompt(
+				sessionId,
+				value,
+				isStreaming ? (steerMode ? "steer" : "followUp") : undefined,
+				currentBrowserContext(),
+			);
 			setError(null);
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
@@ -60,7 +96,8 @@ export function Composer() {
 
 	return (
 		<div className="group/composer relative shrink-0 pb-6 pt-3">
-			<div className="relative mx-auto w-full max-w-[820px] px-6">
+			<div className="relative mx-auto w-full max-w-[1200px] px-6">
+				<BrowserContextBar />
 				<ApprovalBar />
 				<QueueBar />
 				{connection !== "open" ? (
@@ -99,8 +136,8 @@ export function Composer() {
 
 					<div className="mt-1 flex items-center gap-1.5">
 						<ModelPicker />
-						<span aria-hidden className="mx-0.5 h-4 w-px bg-border/70" />
 						<ContextMeter />
+						<AccessControl />
 						<div className="ml-auto flex items-center gap-1.5">
 							{isStreaming ? (
 								<>
@@ -117,11 +154,19 @@ export function Composer() {
 									<button
 										type="button"
 										aria-label="停止"
-										title="停止当前回合"
-										onClick={() => void abortTurn(sessionId)}
-										className={cn(ACTION, "bg-secondary text-secondary-foreground hover:bg-secondary/70")}
+										title={stopping ? "正在停止…" : "停止当前回合"}
+										disabled={stopping}
+										onClick={() => void stop()}
+										className={cn(
+											ACTION,
+											"bg-secondary text-secondary-foreground hover:bg-secondary/70 disabled:opacity-70",
+										)}
 									>
-										<Square className="size-3 fill-current" />
+										{stopping ? (
+											<Loader2 className="size-4 animate-spin" />
+										) : (
+											<Square className="size-3 fill-current" />
+										)}
 									</button>
 								</>
 							) : (

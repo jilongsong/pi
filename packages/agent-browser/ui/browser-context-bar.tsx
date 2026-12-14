@@ -6,44 +6,38 @@
  * It belongs next to the input because it describes what this turn will carry as context;
  * the message thread should only contain the conversation itself.
  *
- * Three states:
+ * Two states:
  *   1. no shell / panel collapsed / no tabs -> render nothing (no empty row in every session);
- *   2. AI read off -> one gray bar that turns it on when clicked (it stays visible so the
- *      switch is reachable without hunting for it);
- *   3. AI read on -> collapsed line with the active tab's title and size; expanding shows
+ *   2. tabs open -> collapsed line with the active tab's title and size; expanding shows
  *      URL and structure.
  *
  * Only metadata is shown: text length and h1/h2 headings sampled by the main process after
- * load. The body is never shown here; whether it is read is decided per tool call.
+ * load. The body is never shown here.
  */
 
 import { ChevronDown } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { formatChars } from "../src/core/context-payload.ts";
 import type { BrowserApi, BrowserState } from "../src/types.ts";
 import { cn } from "./cn.ts";
-import { type BrowserLabels, DEFAULT_LABELS, aiReadPreference } from "./defaults.ts";
-import type { BooleanPreference } from "./preferences.ts";
+import { type BrowserLabels, DEFAULT_LABELS } from "./defaults.ts";
 import { type BrowserUiStore, browserUiStore, getBrowserApi, useBrowserUi } from "./store.ts";
 
 export interface BrowserContextBarProps {
 	api?: BrowserApi | null;
 	labels?: Partial<BrowserLabels>;
-	preferences?: { aiRead?: BooleanPreference };
 	store?: BrowserUiStore;
 }
 
-export function BrowserContextBar({ api: apiProp, labels: labelOverrides, preferences, store = browserUiStore }: BrowserContextBarProps) {
+export function BrowserContextBar({ api: apiProp, labels: labelOverrides, store = browserUiStore }: BrowserContextBarProps) {
 	const labels: BrowserLabels = { ...DEFAULT_LABELS, ...labelOverrides };
-	const aiReadPref = preferences?.aiRead ?? aiReadPreference;
 	const api = apiProp !== undefined ? apiProp : getBrowserApi();
 
 	// Panel visibility lives in the UI store. Closing the browser only hides the native view,
 	// so "has tabs" does not mean "the user is looking at it".
 	const ui = useBrowserUi(store);
 	const [state, setState] = useState<BrowserState | null>(null);
-	const [aiRead, setAiRead] = useState(false);
 	const [expanded, setExpanded] = useState(false);
 
 	useEffect(() => {
@@ -63,32 +57,20 @@ export function BrowserContextBar({ api: apiProp, labels: labelOverrides, prefer
 			if (alive) setState(next);
 		});
 
-		// Read-only: pushing to the main process is the panel host's job (it stays mounted
-		// across view switches; this bar does not).
-		setAiRead(aiReadPref.read());
-		const unsubscribe = aiReadPref.subscribe(setAiRead);
-
 		return () => {
 			alive = false;
 			off();
-			unsubscribe();
 		};
-	}, [api, aiReadPref]);
+	}, [api]);
 
 	const activeTab = useMemo(() => {
 		if (!state) return null;
 		return state.tabs.find((tab) => tab.id === state.activeTabId) ?? null;
 	}, [state]);
 
-	const toggleAi = useCallback(() => {
-		aiReadPref.write(!aiRead);
-	}, [aiReadPref, aiRead]);
-
 	// Collapsed panel or no tabs: render nothing. Checking only `tabs.length` is not enough:
 	// closing the panel keeps the tabs alive in the main process.
 	if (!ui.open || !state || state.tabs.length === 0) return null;
-
-	if (!aiRead) return <AiOffBar onEnable={toggleAi} labels={labels} />;
 
 	const headings = activeTab?.headings ?? [];
 	return (
@@ -103,22 +85,6 @@ export function BrowserContextBar({ api: apiProp, labels: labelOverrides, prefer
 			/>
 			{expanded ? <ContextDetail url={state.url} headings={headings} labels={labels} /> : null}
 		</div>
-	);
-}
-
-/** Off state: one gray bar that turns reading on with a click. */
-function AiOffBar({ onEnable, labels }: { onEnable: () => void; labels: BrowserLabels }) {
-	return (
-		<button
-			type="button"
-			onClick={onEnable}
-			className="mb-2 flex w-full items-center gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60"
-		>
-			<span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" />
-			<span className="shrink-0 font-medium text-foreground/75">{labels.contextBarAiOff}</span>
-			<span className="truncate">{labels.contextBarAiOffHint}</span>
-			<span className="ml-auto shrink-0 text-primary">{labels.contextBarEnable}</span>
-		</button>
 	);
 }
 

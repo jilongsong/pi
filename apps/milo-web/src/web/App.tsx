@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { HostEvent } from "../contract/api.ts";
 import type { SessionSnapshot } from "../contract/api.ts";
-import type { UiEnvelope } from "../contract/events.ts";
+import type { UiEnvelope, UiEvent } from "../contract/events.ts";
 import {
 	createSession,
 	fetchModels,
@@ -28,6 +28,7 @@ export function App() {
 	const setModels = useStore((state) => state.setModels);
 	const setSessions = useStore((state) => state.setSessions);
 	const setCurrentId = useStore((state) => state.setCurrentId);
+	const bumpAutomations = useStore((state) => state.bumpAutomations);
 
 	const currentId = useRef<string | null>(null);
 	currentId.current = sessionId || null;
@@ -104,13 +105,58 @@ export function App() {
 			setConnection("open");
 			setError(null);
 		});
+		// Deltas arrive faster than the screen paints. Buffer them and flush once
+		// per frame, merging runs for the same block, so a paint parses the prose
+		// once instead of once per token. Every other event applies immediately.
+		type PendingDelta = { event: Extract<UiEvent, { kind: "delta" }>; seq: number };
+		let pending: PendingDelta[] = [];
+		let frame = 0;
+		const flush = (): void => {
+			frame = 0;
+			const batch = pending;
+			pending = [];
+			for (let index = 0; index < batch.length; index += 1) {
+				const first = batch[index];
+				if (!first) continue;
+				let merged = first.event;
+				let seq = first.seq;
+				while (index + 1 < batch.length) {
+					const next = batch[index + 1];
+					if (
+						!next ||
+						next.event.messageId !== merged.messageId ||
+						next.event.contentIndex !== merged.contentIndex ||
+						next.event.channel !== merged.channel
+					) {
+						break;
+					}
+					merged = { ...merged, delta: merged.delta + next.event.delta };
+					seq = next.seq;
+					index += 1;
+				}
+				apply(merged, seq);
+			}
+		};
+
 		source.addEventListener("ui", (event) => {
 			const payload = JSON.parse((event as MessageEvent<string>).data) as UiEnvelope;
 			if (payload.sessionId !== sessionId) return;
+			if (payload.event.kind === "delta") {
+				pending.push({ event: payload.event, seq: payload.seq });
+				if (!frame) frame = requestAnimationFrame(flush);
+				return;
+			}
 			if (payload.event.kind === "reset") {
+				pending = [];
+				if (frame) cancelAnimationFrame(frame);
+				frame = 0;
 				void refreshCurrent().catch((cause: unknown) => setError(describe(cause)));
 				void refreshList().catch(() => undefined);
 				return;
+			}
+			if (pending.length > 0) {
+				if (frame) cancelAnimationFrame(frame);
+				flush();
 			}
 			apply(payload.event, payload.seq);
 		});
@@ -123,7 +169,10 @@ export function App() {
 			})
 			.catch((cause: unknown) => setError(describe(cause)));
 
-		return () => source.close();
+		return () => {
+			source.close();
+			if (frame) cancelAnimationFrame(frame);
+		};
 	}, [apply, load, refreshCurrent, refreshList, sessionId, setConnection, setError, setModels]);
 
 	// Sidebar and run badges. A deleted current session is replaced by the most
@@ -132,6 +181,10 @@ export function App() {
 		const source = new EventSource("/api/v1/events");
 		source.addEventListener("host", (event) => {
 			const payload = JSON.parse((event as MessageEvent<string>).data) as HostEvent;
+			if (payload.kind === "automation_changed") {
+				bumpAutomations();
+				return;
+			}
 			if (payload.kind === "session_deleted" && payload.id === currentId.current) {
 				void openMostRecent().catch((cause: unknown) => setError(describe(cause)));
 				return;
@@ -146,7 +199,7 @@ export function App() {
 			source.close();
 			if (listTimer.current !== null) window.clearTimeout(listTimer.current);
 		};
-	}, [openMostRecent, refreshList, setError]);
+	}, [bumpAutomations, openMostRecent, refreshList, setError]);
 
 	return <Workspace />;
 }

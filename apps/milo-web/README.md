@@ -37,6 +37,53 @@ Vite 8 有项目级启动锁。若看到 `Found another Vite dev process for thi
 
 工具审批：只读工具（`read`、`grep`、`find`、`ls` 等）直接放行；`bash`、`write`、`edit`、MCP 工具等会先在页面上询问。可以允许一次、本会话、始终（写入 `~/.milo/agent/milo-approvals.json`），或拒绝；5 分钟无响应按拒绝处理。
 
+输入条上的「需审批 / 完全访问」开关按工作区生效：开启后该目录下的所有工具调用不再询问，开启时会弹确认框说明影响，设置写入同一个文件的 `fullAccess` 列表，切换工作区各自独立。
+
+## 工具注入与内置浏览器
+
+内核的工具入口是 extension 的 `pi.registerTool()`。milo-web 把它收成一层
+provider 组合（`src/server/tools/`），`session-host.ts` 不再直接列扩展：
+
+- 内置 provider：codemode、tool_search、MCP、浏览器工具、浏览器上下文、审批。
+- 新会话只声明 `tools/allowlist.ts` 里的内置名单；其余工具保持注册但不声明，
+  由模型通过 `tool_search` 按需检索并加载。已有工具 loadout 的会话在运行时
+  重建时保留原有工具，只合并名单，不会覆盖 tool_search 的结果。
+- 宿主版 `tool_search` 搜索所有未激活的 `direct` / `codemode` / `deferred` 工具，
+  排除 `hidden`、`model-only` 和 provider 无法声明的 schema；先用 BM25 排序，
+  再用紧凑子串匹配补齐，加载结果从下一次模型调用开始声明，并按内核机制写入
+  transcript（`/tree`、resume、fork 可恢复）。
+- 页面不再提供工具开关；`GET /api/v1/sessions/:id/tools` 只用于诊断。
+- 浏览器 provider 只在 `AGENT_BROWSER_BRIDGE` 与 `AGENT_BROWSER_TOKEN` 同时存在时
+  返回扩展；普通 web 启动不会声明一组不可用的工具。
+- 自定义工具：用户扩展放在 `~/.milo/agent/extensions/` 或可信工作区的
+  `.milo/extensions/`，内核自动加载；不在名单里的工具（包括 `direct` 工具）
+  也能被 tool_search 搜到。宿主也可以在创建 `SessionHost` 时追加 provider：
+
+```ts
+new SessionHost({
+  extensionProviders: [
+    createCustomToolsProvider("host-tools", tools),
+    createMcpServersProvider("host-mcp", [{ name: "docs", config: { url: "https://..." } }]),
+  ],
+});
+```
+
+- MCP 仍由内置 MCP 扩展连接 `mcp.json`；`createMcpServersProvider` 只是给代码里
+  注册服务器的宿主用，连接生命周期不变。MCP 工具默认 `codemode`，也能被
+  tool_search 搜索并加载。若希望 MCP 工具只通过 tool_search 发现，可在
+  `mcp.json` 顶层设置 `"autoEnableCodemode": false`，或给服务器设置
+  `"exposure": "deferred"`；`autoEnableCodemode` 是内核官方字段，默认 `true`，
+  项目级值覆盖用户级值。
+
+内置浏览器只在桌面端出现（`WebContentsView`）。没有额外的 AI 授权开关：bridge
+带一次性 token，浏览器工具只受工具审批控制。面板折叠只把原生视图收敛成 0 尺寸，
+标签和 webContents 继续存活，读、点、输入、切标签仍然可用；需要看到页面时调用
+`browser_open` 展开，截图仍要求面板可见。
+浏览器工具的动作都作用于活动标签；`browser_switch_tab` 切换后其他工具跟随。
+页面元信息（标签、标题、大小、标题数）随 prompt 的 `browserContext` 字段发送，
+服务端用 `parseBrowserContextPayload` 校验后由 `before_agent_start` 追加到系统提示；
+正文不会走这条通道，仍由 `browser_read` / `browser_snapshot` 读取。
+
 ## 结构
 
 ```text
@@ -50,32 +97,44 @@ src/
     model-settings.ts # models.json 读写、模型合并视图、提供方模型拉取
     approvals.ts   # tool_call 钩子 → 页面审批 → block/allow 策略
     project.ts     # AgentSessionEvent → UiEvent（含消息 id 与 entryId）
+    tools/         # 内核扩展的组合层
+      index.ts     # 内置 provider（codemode/tool_search/MCP/browser/审批）+ 自定义/MCP provider
+      allowlist.ts # 新会话直接声明的内置工具名单与合并规则
+      tool-search.ts # 宿主版 tool_search：搜索未加载工具并加入 active 集
+      browser.ts   # browser_* 工具：schema、结果整形、错误翻译、按需曝光
+      browser-context.ts # 每会话的浏览器元信息 + before_agent_start 注入
+      types.ts     # HostExtensionProvider 契约
   web/
     App.tsx        # 数据接线：会话列表、当前会话 SSE、全局 SSE
     store.ts       # zustand：消息、工具状态、队列、重试、压缩、审批、用量
+    browser-env.d.ts # desktop preload 暴露的 window.agentBrowser 类型
+    lib/browser-context.ts # 随 prompt 发送的标签元信息（面板打开时）
     components/
-      Workspace.tsx       # 页面骨架：左侧导航 + 白色内容岛 + 右侧工作台
-      Sidebar.tsx         # 导航：新建任务、能力库、自动化任务、系统设置（可折叠）
-      SessionBar.tsx      # 会话标题行：重命名/删除/导出、新建会话
-      WorkbenchPanel.tsx  # 右侧宽面板：会话历史 / 产物 / 任务
-      Thread.tsx          # 按回合分组消息、回到最新、每条消息的会话分支入口
-      UserBubble.tsx      # 用户气泡 + 编辑重发 / 复制 / 查看分支 / 分叉 / 从上下文排除
-      AssistantTurn.tsx   # Markdown、思考、工具组、错误、重新生成 / 查看分支 / 分叉 / 复制
+      Workspace.tsx       # 页面骨架：左侧会话栏 + 白色内容岛（岛内是对话列 + 通高功能区）
+      Sidebar.tsx         # 会话栏：新建任务、自动化任务、能力库、历史会话、工作区、系统设置（可收起）
+      SessionBar.tsx      # 工具栏：新建会话、侧栏开关、标题与操作、浏览器开关、功能区开关
+      SidePanel.tsx       # 右侧功能区：通高空白面板，左缘拖拽调宽（双击复位），可收起；浏览器打开时让位
+      Thread.tsx          # 按回合分组消息、贴底跟随、回到最新、每条消息的会话分支入口
+      UserBubble.tsx      # 用户消息 + 编辑重发 / 复制 / 查看分支 / 分叉 / 从上下文排除
+      AssistantTurn.tsx   # Markdown、思考（流式时微光）、流式光标、工具组、错误、重生成 / 分支 / 复制
       ToolRun.tsx         # 工具日志：一步一行、实时输出、diff
-      Composer.tsx        # 输入条 + 底部功能区（模型/上下文/排队/停止/发送）、审批卡、队列与重试
+      Composer.tsx        # 输入条 + 底部功能区（模型/上下文/排队/停止/发送）、浏览器上下文条、审批卡、队列与重试
       ContextMeter.tsx    # 功能区里的上下文用量：当前值、累计用量、估算口径
+      AccessControl.tsx   # 功能区的审批模式：需审批 / 完全访问（按工作区持久化）
       ModelPicker.tsx     # 模型下拉、上下文上限、思考等级
       SettingsDialog.tsx  # 系统设置弹窗：主题与模型页面外壳
       ModelSettings.tsx   # 模型管理器：provider 设置、模型限制、拉取与导入
       TreeDialog.tsx      # 会话分支树：切换分支、可选的离开分支摘要
       TrustBanner.tsx     # 项目信任提示
       SessionMenu.tsx     # 会话行操作：重命名、导出、删除
+      WorkspaceSection.tsx # 会话栏底部的工作目录：就地编辑、常用目录
+      Bot.tsx             # 角色：戴耳机是品牌标记，不戴耳机用于对话状态（待命 / 思考）
     mock/
       fixture.ts          # 固定会话，用来离线看布局
       main.tsx
 ```
 
-无后端预览：`npm run dev:web` 后打开 <http://localhost:5173/mock.html>，`#dark` 看暗色，`#empty` 看空状态，`#stream` 回放一段流式回答（验证渲染与滚动）。
+无后端预览：`npm run dev:web` 后打开 <http://localhost:5173/mock.html>，`#dark` 看暗色，`#empty` 看空状态，`#stream` 回放一段流式回答（验证渲染与滚动），`#live` 停在一句未写完的回答上（看流式光标），`#thinking` 停在思考中（看思考动效与展开），`#running` 停在一次工具调用里（看运行中的行与实时输出），`#running#cycle` 每 1.8 秒切换一次当前步骤（看命令滚动）。
 
 ## 接口
 
@@ -92,7 +151,7 @@ src/
 | POST | `/api/v1/sessions/:id/fork` | `{ entryId, position: "before"\|"at" }` 从消息分叉出新会话 |
 | GET | `/api/v1/sessions/:id/tree` | 扁平化的会话树（含活动分支、叶子、标签、子节点数） |
 | POST | `/api/v1/sessions/:id/navigate` | `{ entryId, summarize? }` 切换当前分支（要求空闲） |
-| POST | `/api/v1/sessions/:id/prompt` | `{ text, streamingBehavior?: "steer"\|"followUp" }`，返回 202，回答走 SSE |
+| POST | `/api/v1/sessions/:id/prompt` | `{ text, streamingBehavior?: "steer"\|"followUp", browserContext? }`，返回 202，回答走 SSE；`browserContext` 是标签元信息，正文不经过它 |
 | POST | `/api/v1/sessions/:id/abort` | 停止当前运行 |
 | POST | `/api/v1/sessions/:id/messages/:entryId/edit` | `{ content, resend? }`：`resend` 只回退到该消息之前，由页面随后发 prompt；`false` 只改写模型上下文 |
 | POST | `/api/v1/sessions/:id/messages/:entryId/regenerate` | 回退到该回答对应的用户消息，返回 `{ snapshot, prompt }`；页面随后发 prompt |
@@ -100,14 +159,17 @@ src/
 | POST | `/api/v1/sessions/:id/compact` | `{ instructions? }` 手动压缩上下文 |
 | POST | `/api/v1/sessions/:id/queue/clear` | 清空插话/排队消息 |
 | POST | `/api/v1/sessions/:id/approvals/:approvalId` | `{ decision: "once"\|"session"\|"always"\|"deny" }` |
-| GET/POST | `/api/v1/sessions/:id/tools` | 列出/设置活动工具 |
+| GET | `/api/v1/sessions/:id/tools` | 只读诊断：列出工具与当前 active 状态 |
 | POST | `/api/v1/sessions/:id/trust` | `{ trusted }`：写入信任决定并重新加载资源 |
+| POST | `/api/v1/sessions/:id/full-access` | `{ enabled }`：按工作区开启/关闭完全访问（跳过所有工具审批），返回快照 |
 | GET | `/api/v1/sessions/:id/models` | `{ current, models[], providers[] }` |
 | POST | `/api/v1/sessions/:id/model` | `{ provider, id, persist? }` |
 | POST | `/api/v1/sessions/:id/thinking` | `{ level, persist? }` |
 | POST | `/api/v1/sessions/:id/providers/:providerId/api-key` | `{ apiKey }`：走 provider 的 api-key 登录流程，写入 `auth.json` 并返回刷新后的模型列表 |
 | GET | `/api/v1/model-settings` | 合并 `models.json` 与有效模型目录：provider、来源、上下文/输出上限 |
+| POST | `/api/v1/model-settings/providers` | `{ id, name?, api, baseUrl }`：新建自定义供应商写入 `models.json`；ID 不与内置或已有供应商冲突 |
 | PATCH | `/api/v1/model-settings/providers/:providerId` | `{ name?, baseUrl?, api? }`：覆盖提供方设置 |
+| DELETE | `/api/v1/model-settings/providers/:providerId` | 删除 `models.json` 里的供应商条目；内置供应商只清除覆盖，会话正在使用其模型时拒绝 |
 | PUT | `/api/v1/model-settings/providers/:providerId/models/:modelId` | `{ name?, contextWindow?, maxTokens?, reasoning? }`：新增/编辑模型；内置模型写入 `modelOverrides` |
 | DELETE | `/api/v1/model-settings/providers/:providerId/models/:modelId` | 删除自定义模型或清除内置模型覆盖；当前会话正在使用的模型不可删 |
 | POST | `/api/v1/model-settings/providers/:providerId/fetch-models` | 用已解析的凭证请求提供方 `/models`，返回远程模型列表 |
@@ -127,7 +189,8 @@ src/
 - 历史消息由 `buildSessionProjection()` 重新投影，`entryId` 指向会话文件里的条目；流式消息使用 `m<n>` id，`message_end` 到达时补上 `entryId`。编辑、重新生成、分叉都依赖它。
 - 工具调用状态（运行/成功/失败、实时输出、diff）由 `tool_execution_*` 事件维护；bash 的 partial update 是完整快照，服务端按 `replace` 处理，`bash_execution_update` 才是追加。
 - 模型配置有两个入口：输入条的模型 chip 用于快速切换模型与思考等级；左下角“系统设置 → 模型”是完整的管理器。
-- 模型管理器支持：覆盖 provider 的显示名称/Base URL/API 协议；保存或更换 API Key；按 provider 搜索模型；新增/编辑/删除模型；修改 `contextWindow`、`maxTokens`、`reasoning`；从提供方 `/models` 拉取模型并选择导入。
+- 模型管理器支持：新建供应商（ID、API 协议、Base URL，写入 models.json）；删除或重置 models.json 里的供应商；覆盖 provider 的显示名称/Base URL/API 协议；保存或更换 API Key；按 provider 搜索模型；新增/编辑/删除模型；修改 `contextWindow`、`maxTokens`、`reasoning`；从提供方 `/models` 拉取模型并选择导入。
+- 页面只展示白名单内的内置提供方（当前为 deepseek、anthropic）和 models.json 里定义的自定义供应商；自定义供应商数量不限。
 - 对内置模型修改限制时写入 `models.json` 的 `modelOverrides`，不修改内核生成的模型目录；自定义模型直接写入 provider 的 `models` 数组。写入后刷新 `ModelRuntime`，失败会恢复原文件。
 - API Key 通过 provider 自己的 api-key 登录流程写入 `~/.milo/agent/auth.json`；OAuth 登录仍只支持 CLI。
 
@@ -144,15 +207,17 @@ src/
 ## 已知限制
 
 - 单 cwd、单用户、无鉴权，只监听 loopback；全局会话列表仍只包含当前工作目录。
-- 页面不提供图片粘贴/附件、斜杠命令、OAuth 登录和工具开关界面；API Key 已可在系统设置中配置，OAuth 仍使用 CLI。
-- 代码块没有语法高亮；图片消息仍投影为「[图片]」占位。
+- 页面不提供图片粘贴/附件、斜杠命令和 OAuth 登录；API Key 已可在系统设置中配置，OAuth 仍使用 CLI。
+- 浏览器面板只在桌面端可用；纯 web 启动不会注册 `browser_*` 工具，tool_search 也搜不到它们。
+- 代码块没有语法高亮；图片消息与工具截图在会话里仍投影为「[图片]」占位，截图不会内嵌预览。
 - 运行中的回合只存在于服务端内存：进程退出后，已落盘的消息还在，但当前回答不会继续；刷新页面会从快照恢复已完成的部分。
 - 自动重试/压缩状态是事件驱动的：页面在重试或压缩进行中才连上时，快照可能显示为空，直到下一个事件。
 
 ## 下一步
 
 1. 图片/附件：粘贴、缩略图、随 prompt 送入内核。
-2. 工具开关与斜杠命令：把 `getAllTools()` / 扩展命令接到页面。
+2. 斜杠命令：把扩展命令接到页面输入条。
 3. 模型登录：OAuth 的最小流程（API Key 已支持）。
-4. 语法高亮与大体量会话的虚拟滚动。
-5. 跨 cwd 的会话列表（`SessionManager.listAll`）与搜索。
+4. 工具结果的图片预览：截图与 `[图片]` 占位改为缩略图。
+5. 语法高亮与大体量会话的虚拟滚动。
+6. 跨 cwd 的会话列表（`SessionManager.listAll`）与搜索。

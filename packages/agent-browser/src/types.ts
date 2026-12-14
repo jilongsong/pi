@@ -88,8 +88,6 @@ export interface BrowserApi {
 	setBounds: (rect: BrowserRect) => Promise<BrowserState | null>;
 	/** Undefined only on shells predating freeze; callers must fall back to an empty placeholder. */
 	freeze?: () => Promise<BrowserFreeze | null>;
-	/** Undefined only on shells predating the AI-read switch. */
-	setAiRead?: (enabled: boolean) => Promise<{ enabled: boolean } | null>;
 	/** Undefined only on shells predating the auto-reveal switch. */
 	setAutoReveal?: (enabled: boolean) => Promise<{ enabled: boolean } | null>;
 	tabs: {

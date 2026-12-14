@@ -1,14 +1,21 @@
-// The conversation column. Everything sits on the light field and scrolls from
-// under the session bar; the composer below owns the only glass.
+// The conversation column. Everything sits on the white island and scrolls from
+// under the toolbar; the composer below owns the only glass. Follow-to-bottom
+// eases toward the newest content while the user stays pinned.
 import { ArrowDown } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UiMessage } from "../../contract/events.ts";
+import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
 import { AssistantTurn } from "./AssistantTurn.tsx";
 import { TreeDialog } from "./TreeDialog.tsx";
 import { UserBubble } from "./UserBubble.tsx";
 
 type ToolResult = { text: string; isError: boolean; patch?: string };
+
+/** True when there is anything to scroll at all; a short thread is always "latest". */
+function isScrollable(element: HTMLElement): boolean {
+	return element.scrollHeight - element.clientHeight > 1;
+}
 
 function collectResults(messages: UiMessage[]): Map<string, ToolResult> {
 	const results = new Map<string, ToolResult>();
@@ -57,7 +64,6 @@ export function Thread() {
 	const tools = useStore((state) => state.tools);
 	const scroller = useRef<HTMLDivElement>(null);
 	const pinnedRef = useRef(true);
-	const target = useRef(0);
 	const frame = useRef(0);
 	const following = useRef(false);
 	const [pinned, setPinned] = useState(true);
@@ -68,12 +74,12 @@ export function Thread() {
 	const lastId = messages[messages.length - 1]?.id;
 
 	// A delta can add a whole paragraph in one paint. Jumping scrollTop per delta
-	// makes the content hop; ease toward the new bottom instead. This is viewport
-	// motion only, the text still renders exactly when it arrives.
+	// makes the content hop; ease toward the bottom instead. The bottom is
+	// recomputed every frame because deltas keep growing the content while the
+	// animation runs.
 	const follow = useCallback(() => {
 		const element = scroller.current;
 		if (!element || !pinnedRef.current) return;
-		target.current = element.scrollHeight;
 		if (frame.current) return;
 		following.current = true;
 
@@ -84,9 +90,10 @@ export function Thread() {
 				frame.current = 0;
 				return;
 			}
-			const distance = target.current - node.scrollTop;
+			const bottom = node.scrollHeight - node.clientHeight;
+			const distance = bottom - node.scrollTop;
 			if (Math.abs(distance) <= 1) {
-				node.scrollTop = target.current;
+				node.scrollTop = bottom;
 				following.current = false;
 				frame.current = 0;
 				return;
@@ -104,34 +111,53 @@ export function Thread() {
 	useEffect(() => {
 		const element = scroller.current;
 		if (!element) return;
+		const unpin = () => {
+			// A thread that fits on screen has no "older" content to leave behind.
+			if (!isScrollable(element)) return;
+			following.current = false;
+			if (frame.current) cancelAnimationFrame(frame.current);
+			frame.current = 0;
+			pinnedRef.current = false;
+			setPinned(false);
+		};
 		const stop = (event: WheelEvent) => {
 			if (event.deltaY >= 0) return;
-			following.current = false;
-			if (frame.current) cancelAnimationFrame(frame.current);
-			frame.current = 0;
-			pinnedRef.current = false;
-			setPinned(false);
-		};
-		const stopTouch = () => {
-			following.current = false;
-			if (frame.current) cancelAnimationFrame(frame.current);
-			frame.current = 0;
-			pinnedRef.current = false;
-			setPinned(false);
+			unpin();
 		};
 		element.addEventListener("wheel", stop, { passive: true });
-		element.addEventListener("touchmove", stopTouch, { passive: true });
+		element.addEventListener("touchmove", unpin, { passive: true });
 		return () => {
 			element.removeEventListener("wheel", stop);
-			element.removeEventListener("touchmove", stopTouch);
+			element.removeEventListener("touchmove", unpin);
 			if (frame.current) cancelAnimationFrame(frame.current);
 		};
 	}, []);
 
-	const onScroll = useCallback(() => {
-		if (following.current) return;
+	// Content can shrink under the viewport (a folded group, a wider panel). Re-pin
+	// then, so the jump button never outlives the content it was for.
+	useEffect(() => {
 		const element = scroller.current;
 		if (!element) return;
+		const observer = new ResizeObserver(() => {
+			if (isScrollable(element) || pinnedRef.current) return;
+			pinnedRef.current = true;
+			setPinned(true);
+		});
+		observer.observe(element);
+		const content = element.firstElementChild;
+		if (content) observer.observe(content);
+		return () => observer.disconnect();
+	}, []);
+
+	const onScroll = useCallback(() => {
+		const element = scroller.current;
+		if (!element) return;
+		if (!isScrollable(element)) {
+			pinnedRef.current = true;
+			setPinned(true);
+			return;
+		}
+		if (following.current) return;
 		const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
 		pinnedRef.current = atBottom;
 		setPinned(atBottom);
@@ -147,12 +173,8 @@ export function Thread() {
 
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
-			<div
-				ref={scroller}
-				onScroll={onScroll}
-				className="thread-fade flex-1 overflow-y-auto"
-			>
-				<div className="mx-auto w-full max-w-[820px] px-6 pb-8 pt-6">
+			<div ref={scroller} onScroll={onScroll} className="flex-1 overflow-y-auto">
+				<div className="mx-auto w-full max-w-[1200px] px-6 pb-8 pt-6">
 					{turns.map((turn, index) => {
 						const first = turn.messages[0];
 						if (!first) return null;
@@ -181,7 +203,12 @@ export function Thread() {
 				<button
 					type="button"
 					onClick={jump}
-					className="absolute bottom-3 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-[12px] text-muted-foreground shadow-[0_8px_24px_-12px_rgba(0,0,0,0.3)] backdrop-blur-xl transition-colors hover:text-foreground"
+					className={cn(
+						"absolute bottom-3 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full",
+						"border border-border bg-card px-2.5 text-[12px] text-muted-foreground backdrop-blur-xl",
+						"shadow-[0_8px_24px_-12px_rgba(0,0,0,0.3)] transition-colors hover:text-foreground",
+						"animate-rise",
+					)}
 				>
 					<ArrowDown className="size-3" />
 					回到最新

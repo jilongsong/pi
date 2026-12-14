@@ -2,7 +2,9 @@
 // context, and three things to run. Clicking one writes the composer draft.
 import { FolderTree, GitBranch, Terminal } from "lucide-react";
 import { baseName } from "../lib/session.ts";
+import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
+import { Bot } from "./Bot.tsx";
 
 const SUGGESTIONS = [
 	{
@@ -41,22 +43,33 @@ export function EmptyState() {
 	};
 
 	return (
-		<div className="flex flex-col pb-3">
-			<div className="mx-auto w-full max-w-[820px] px-6">
-				<h2 className="text-[34px] font-semibold leading-10 tracking-[-0.026em]">{greeting()}</h2>
-				<p className="mb-6 mt-2 text-[15px] leading-6 text-muted-foreground">
-					我在 {baseName(cwd) || "当前目录"} 里待命。说一句要做什么就行。
-				</p>
-				<div className="border-t border-border/70">
+		<div className="animate-rise flex flex-col pb-3">
+			<div className="mx-auto w-full max-w-[1200px] px-6">
+				<div className="mb-8 flex items-center gap-5">
+					<Bot variant="headphones" className="size-[76px] shrink-0 text-foreground" />
+					<div className="min-w-0">
+						<h2 className="text-[30px] font-semibold leading-9 tracking-[-0.024em]">{greeting()}</h2>
+						<p className="mt-1.5 text-[15px] leading-6 text-muted-foreground">
+							我在 {baseName(cwd) || "当前目录"} 里待命。说一句要做什么就行。
+						</p>
+					</div>
+				</div>
+				<div>
 					{SUGGESTIONS.map((suggestion) => (
 						<button
 							key={suggestion.prompt}
 							type="button"
 							onClick={() => prefill(suggestion.prompt)}
-							className="flex h-[52px] w-full items-center gap-3 border-b border-border/70 px-2 text-left transition-colors hover:bg-secondary/50"
+							className={cn(
+								"group flex h-11 w-full items-center gap-3 rounded-[10px] px-3 text-left",
+								"transition-colors duration-150 hover:bg-secondary/70",
+							)}
 						>
-							<suggestion.icon className="size-4 shrink-0 text-muted-foreground" />
-							<span className="flex-1 text-[14px] leading-5">{suggestion.label}</span>
+							<suggestion.icon className="size-4 shrink-0 text-muted-foreground/80 transition-colors group-hover:text-primary" />
+							<span className="flex-1 text-[13.5px] leading-5">{suggestion.label}</span>
+							<span className="text-[11px] text-muted-foreground/0 transition-colors duration-150 group-hover:text-muted-foreground/70">
+								↵
+							</span>
 						</button>
 					))}
 				</div>

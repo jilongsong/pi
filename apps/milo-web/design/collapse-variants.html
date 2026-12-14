@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>思考与执行 · 三版收敛</title>
+<style>
+	:root {
+		--fg: #1d1d1f;
+		--muted: #6e6e73;
+		--faint: #a1a1a6;
+		--line: rgba(0, 0, 0, 0.08);
+		--bg: #e8e8ea;
+		--paper: #ffffff;
+		--soft: rgba(0, 0, 0, 0.04);
+		--radius: 12px;
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		background: var(--bg);
+		color: var(--fg);
+		font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+		-webkit-font-smoothing: antialiased;
+	}
+	.page { max-width: 1120px; margin: 0 auto; padding: 36px 32px 80px; }
+	h1 { font-size: 20px; letter-spacing: -0.02em; margin: 0 0 6px; }
+	.sub { color: var(--muted); font-size: 13px; line-height: 20px; margin: 0 0 26px; max-width: 760px; }
+	.variant {
+		background: var(--paper);
+		border: 1px solid var(--line);
+		border-radius: 16px;
+		padding: 22px 24px 24px;
+		margin-bottom: 20px;
+	}
+	.variant h2 { font-size: 14px; margin: 0 0 3px; letter-spacing: -0.01em; }
+	.variant .note { color: var(--muted); font-size: 12px; line-height: 18px; margin: 0 0 18px; }
+	.stage { max-width: 760px; }
+
+	/* shared thread type */
+	.user {
+		margin: 0 0 18px auto; width: fit-content; max-width: 70%;
+		background: var(--soft); border-radius: 14px; padding: 8px 12px;
+		font-size: 14px; line-height: 22px;
+	}
+	.prose { font-size: 14px; line-height: 22px; margin: 10px 0 0; }
+	.prose code {
+		font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px;
+		background: rgba(0, 0, 0, 0.05); border-radius: 4px; padding: 1px 4px;
+	}
+	.row { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; line-height: 20px; }
+	.row .chevron { width: 12px; color: var(--faint); }
+	.row .bot { width: 18px; height: 18px; flex: none; color: var(--fg); }
+	.turn + .turn { margin-top: 26px; padding-top: 22px; border-top: 1px dashed var(--line); }
+	.tag { font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); margin: 0 0 10px; }
+
+	/* one-line streaming text with a left fade */
+	.stream {
+		min-width: 0; flex: 1; overflow: hidden; white-space: nowrap;
+		-webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 16px), transparent);
+		mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 16px), transparent);
+	}
+	.stream > span { display: inline-block; will-change: transform; }
+
+	@keyframes pulse { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1); } }
+	.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fg); animation: pulse 1.4s ease-in-out infinite; flex: none; }
+	@keyframes spin { to { transform: rotate(360deg); } }
+	.spinner {
+		width: 12px; height: 12px; flex: none; border-radius: 50%;
+		border: 1.5px solid rgba(0, 0, 0, 0.2); border-top-color: rgba(0, 0, 0, 0.7);
+		animation: spin 0.9s linear infinite;
+	}
+	@keyframes shimmer { from { background-position: 180% 0; } to { background-position: -80% 0; } }
+	.shimmer {
+		background: linear-gradient(100deg, var(--muted) 38%, var(--fg) 50%, var(--muted) 62%);
+		background-size: 200% 100%; -webkit-background-clip: text; background-clip: text;
+		-webkit-text-fill-color: transparent; animation: shimmer 2.2s linear infinite;
+	}
+	@keyframes roll-in { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+	.rolling { display: inline-block; animation: roll-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+	/* A: inline expand, capped height */
+	.expand { margin: 4px 0 0 18px; border-left: 1px solid var(--line); padding-left: 10px; max-height: 132px; overflow: auto; }
+	.step { display: flex; gap: 8px; align-items: center; height: 26px; font-size: 12px; color: var(--muted); }
+	.step .verb { flex: none; }
+	.step .target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: rgba(0, 0, 0, 0.78); }
+	.step .ms { flex: none; font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; color: var(--faint); }
+	.step.current .spinner { width: 10px; height: 10px; }
+
+	/* B: recent steps stack */
+	.stack { margin: 2px 0 0 18px; border-left: 1px solid var(--line); padding-left: 10px; }
+	.stack .step { opacity: 1; }
+	.stack .step.older { opacity: 0.4; }
+	.more { font-size: 11.5px; color: var(--faint); padding: 2px 0 0 2px; }
+
+	/* C: floating detail (does not reflow the thread) */
+	.anchor { position: relative; }
+	.popover {
+		position: absolute; left: 18px; top: calc(100% + 6px); z-index: 5;
+		width: 520px; max-height: 240px; overflow: auto;
+		background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 18px 40px -22px rgba(0, 0, 0, 0.35);
+		padding: 6px 8px;
+	}
+	.popover .step:last-child { border-bottom: 0; }
+
+	/* D: single line, no status labels on thinking; execution counts on one line */
+	.lead { color: var(--muted); white-space: nowrap; }
+	.count { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.icon-exec { width: 14px; height: 14px; flex: none; color: var(--muted); }
+	.state-note { color: var(--faint); font-size: 11px; line-height: 16px; margin: 4px 0 0; }
+	.clickable { cursor: pointer; border-radius: 6px; padding: 2px 4px 2px 0; margin-left: -4px; transition: background 140ms; }
+	.clip { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	/* Commands are short and must read from the first character; the roll-in is
+	   clipped vertically, never faded horizontally. */
+	.cmd {
+		position: relative; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap;
+		height: 20px; line-height: 20px;
+	}
+	.clickable:hover { background: rgba(0, 0, 0, 0.035); }
+
+	.legend { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 11.5px; line-height: 18px; margin-top: 12px; }
+	.legend b { color: var(--fg); font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="page">
+	<h1>思考与执行 · 三版收敛</h1>
+	<p class="sub">
+		共同约束：思考期间只占一行、不展开、行高不变；执行默认一行；展开永远不会把消息撑高（内嵌限高、或浮层）。下面对每版都给出「思考中 / 思考完成 / 执行中 / 执行完成」四个状态。
+	</p>
+
+	<!-- ============================================================ A -->
+	<section class="variant">
+		<h2>A · 单行滚动（ZCode 式）</h2>
+		<p class="note">思考 = 角色图标 + “思考中” + 一行尾部流式文字，左侧渐隐；执行 = 转圈 + 当前命令，完成后收成一行摘要，展开内嵌且限高 132px。</p>
+		<div class="stage">
+			<div class="turn">
+				<div class="tag">思考中</div>
+				<div class="row">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true"><use href="#bot-plain"/></svg>
+					<span class="shimmer" style="font-weight:500">思考中</span>
+					<span class="stream"><span id="a-think">正在确认工具日志在深色下的对比度，再把思考入口写成一行会呼吸的提示</span></span>
+					<span style="flex:none;font-variant-numeric:tabular-nums;color:var(--faint)">8s</span>
+				</div>
+				<div class="tag" style="margin-top:18px">思考完成</div>
+				<div class="row">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true"><use href="#bot-plain"/></svg>
+					<span>思考完成</span>
+					<span class="chevron">›</span>
+				</div>
+			</div>
+
+			<div class="turn">
+				<div class="tag">执行中（单行，命令滚动）</div>
+				<div class="row">
+					<span class="chevron">›</span>
+					<span class="spinner"></span>
+					<span class="cmd"><span id="a-run" class="rolling">运行 npm run build</span></span>
+					<span id="a-count" style="flex:none;color:var(--faint);font-variant-numeric:tabular-nums">2/5</span>
+				</div>
+				<div class="tag" style="margin-top:18px">执行完成（展开，限高内滚动）</div>
+				<div class="row"><span class="chevron">›</span><span>执行记录</span><span style="color:var(--faint)">·</span><span>5 步</span><span style="color:var(--faint)">·</span><span style="font-variant-numeric:tabular-nums">3.6s</span></div>
+				<div class="expand">
+					<div class="step"><span class="verb">读取</span><span class="target">src/web/components/Thread.tsx</span><span class="ms">12ms</span></div>
+					<div class="step"><span class="verb">读取</span><span class="target">src/web/components/ToolRun.tsx</span><span class="ms">8ms</span></div>
+					<div class="step"><span class="verb">搜索</span><span class="target">src/web</span><span class="ms">6ms</span></div>
+					<div class="step"><span class="verb">运行</span><span class="target">npm run typecheck</span><span class="ms">3.4s</span></div>
+					<div class="step"><span class="verb">修改</span><span class="target">src/web/components/ModelPicker.tsx</span><span class="ms">140ms</span></div>
+					<div class="step"><span class="verb">运行</span><span class="target">npm run build</span><span class="ms">1.8s</span></div>
+					<div class="more">… 还有 3 步</div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!-- ============================================================ B -->
+	<section class="variant">
+		<h2>B · 单行 + 最近步骤栈</h2>
+		<p class="note">思考省掉标签，只留脉冲点和尾部文字；执行只显示最近两步（上一步变淡），更早的折成“+N 更早”，完成后合并为一行。</p>
+		<div class="stage">
+			<div class="turn">
+				<div class="tag">思考中</div>
+				<div class="row">
+					<span class="dot"></span>
+					<span class="stream"><span id="b-think">正在确认工具日志在深色下的对比度，再把思考入口写成一行会呼吸的提示</span></span>
+				</div>
+				<div class="tag" style="margin-top:18px">思考完成</div>
+				<div class="row"><span class="dot" style="animation:none;opacity:.55"></span><span>已思考</span></div>
+			</div>
+
+			<div class="turn">
+				<div class="tag">执行中（最近两步）</div>
+				<div class="stack">
+					<div class="step current"><span class="spinner"></span><span class="verb">运行</span><span class="target">npm run build</span><span class="ms">1.2s</span></div>
+					<div class="step older"><span style="width:10px"></span><span class="verb">修改</span><span class="target">src/web/components/ModelPicker.tsx</span><span class="ms">140ms</span></div>
+					<div class="more">+3 更早</div>
+				</div>
+				<div class="tag" style="margin-top:18px">执行完成</div>
+				<div class="row"><span class="chevron">›</span><span>执行了 5 步</span><span style="color:var(--faint)">·</span><span style="font-variant-numeric:tabular-nums">3.6s</span></div>
+			</div>
+		</div>
+	</section>
+
+	<!-- ============================================================ C -->
+	<section class="variant">
+		<h2>C · 单行 + 浮层详情</h2>
+		<p class="note">执行永远只有一行；展开是浮层（anchored popover），对话本身不重排、不撑高。思考同 A，右侧显示用时。</p>
+		<div class="stage" style="padding-bottom: 226px">
+			<div class="turn">
+				<div class="tag">思考中</div>
+				<div class="row">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true"><use href="#bot-plain"/></svg>
+					<span class="shimmer" style="font-weight:500">思考</span>
+					<span class="stream"><span id="c-think">正在确认工具日志在深色下的对比度，再把思考入口写成一行会呼吸的提示</span></span>
+					<span style="flex:none;font-variant-numeric:tabular-nums;color:var(--faint)">8s</span>
+				</div>
+				<div class="tag" style="margin-top:18px">思考完成</div>
+				<div class="row"><svg class="bot" viewBox="0 0 24 24" aria-hidden="true"><use href="#bot-plain"/></svg><span>思考完成</span><span style="color:var(--faint)">·</span><span style="font-variant-numeric:tabular-nums">8s</span></div>
+			</div>
+
+			<div class="turn anchor">
+				<div class="tag">执行中 / 展开（浮层，不撑高）</div>
+				<div class="row"><span class="chevron">›</span><span class="spinner"></span><span class="cmd"><span id="c-run">运行 npm run build</span></span><span style="color:var(--faint)">2/5</span></div>
+				<div class="popover">
+					<div class="step"><span class="verb">读取</span><span class="target">src/web/components/Thread.tsx</span><span class="ms">12ms</span></div>
+					<div class="step"><span class="verb">读取</span><span class="target">src/web/components/ToolRun.tsx</span><span class="ms">8ms</span></div>
+					<div class="step"><span class="verb">搜索</span><span class="target">src/web</span><span class="ms">6ms</span></div>
+					<div class="step current"><span class="spinner"></span><span class="verb">运行</span><span class="target">npm run build</span><span class="ms">1.2s</span></div>
+					<div class="step"><span style="width:10px"></span><span class="verb">修改</span><span class="target">src/web/components/ModelPicker.tsx</span><span class="ms">140ms</span></div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!-- ============================================================ D -->
+	<section class="variant">
+		<h2>D · 定稿方向</h2>
+		<p class="note">思考不加状态文字，logo 后面直接是内容；执行运行中是「转圈 + 正在执行中 + 滚动命令」，完成后是「执行图标 + 已执行 N 个操作，已修改 M 个文件」。两行都只有一行，点击展开。</p>
+		<div class="stage">
+			<div class="turn">
+				<div class="tag">思考中</div>
+				<div class="row">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true"><use href="#bot-plain"/></svg>
+					<span class="stream"><span id="d-think">正在确认工具日志在深色下的对比度，再把思考入口写成一行会呼吸的提示</span></span>
+					<span style="flex:none;font-variant-numeric:tabular-nums;color:var(--faint)">8s</span>
+				</div>
+
+				<div class="tag" style="margin-top:18px">思考完成（点击展开全文）</div>
+				<div class="row clickable">
+					<svg class="bot" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--muted)"><use href="#bot-plain"/></svg>
+					<span class="clip" style="color:var(--muted)">顶栏已经安静下来，接下来确认工具日志在深色下的对比度，再把思考入口写成一行</span>
+					<span style="flex:none;font-variant-numeric:tabular-nums;color:var(--faint)">8s</span>
+					<span class="chevron">›</span>
+				</div>
+			</div>
+
+			<div class="turn">
+				<div class="tag">执行中</div>
+				<div class="row">
+					<span class="spinner"></span>
+					<span class="lead">正在执行中</span>
+					<span style="color:var(--faint);flex:none">·</span>
+					<span class="cmd"><span id="d-run" class="rolling">运行 npm run build</span></span>
+				</div>
+
+				<div class="tag" style="margin-top:18px">执行完成（点击展开）</div>
+				<div class="row clickable">
+					<svg class="icon-exec" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+						<rect x="1.6" y="2.6" width="12.8" height="10.8" rx="2.4"/>
+						<path d="M4.4 6.2 6.6 8l-2.2 1.8M8.4 9.8h3.2"/>
+					</svg>
+					<span class="count">已执行 5 个操作，已修改 3 个文件</span>
+					<span class="chevron">›</span>
+				</div>
+				<div class="expand">
+					<div class="step"><span class="verb">读取</span><span class="target">src/web/components/Thread.tsx</span><span class="ms">12ms</span></div>
+					<div class="step"><span class="verb">读取</span><span class="target">src/web/components/ToolRun.tsx</span><span class="ms">8ms</span></div>
+					<div class="step"><span class="verb">搜索</span><span class="target">src/web</span><span class="ms">6ms</span></div>
+					<div class="step"><span class="verb">运行</span><span class="target">npm run typecheck</span><span class="ms">3.4s</span></div>
+					<div class="step"><span class="verb">修改</span><span class="target">src/web/components/ModelPicker.tsx</span><span class="ms">140ms</span></div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<div class="legend">
+		<span><b>A</b> 最贴近 ZCode，信息最全，展开会把消息撑高（限高）。</span>
+		<span><b>B</b> 最安静，能一直看到“刚发生了什么”，但看不到完整步骤。</span>
+		<span><b>C</b> 消息高度恒定，详情不打断阅读；浮层有遮挡。</span>
+		<span><b>D</b> 按你的规则收敛：思考不加状态字、执行运行中一行、完成后一行计数，点击展开。</span>
+	</div>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+	<symbol id="bot-plain" viewBox="0 0 24 24">
+		<mask id="bot-eyes" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+			<rect width="24" height="24" fill="black"/>
+			<circle cx="12" cy="12.6" r="9" fill="white"/>
+			<rect x="8.2" y="10.4" width="2.6" height="5.2" rx="1.3" fill="black"/>
+			<rect x="13.2" y="10.4" width="2.6" height="5.2" rx="1.3" fill="black"/>
+		</mask>
+		<g fill="currentColor">
+			<rect x="0.9" y="10.7" width="2.8" height="4.8" rx="1.4"/>
+			<rect x="20.3" y="10.7" width="2.8" height="4.8" rx="1.4"/>
+			<rect width="24" height="24" mask="url(#bot-eyes)"/>
+		</g>
+	</symbol>
+</svg>
+
+<script>
+	// Simulate streaming: grow each line, keeping the newest text visible.
+	const lines = [
+		["a-think", "正在确认工具日志在深色下的对比度，再把思考入口写成一行会呼吸的提示"],
+		["b-think", "正在确认工具日志在深色下的对比度，再把思考入口写成一行会呼吸的提示"],
+		["c-think", "正在确认工具日志在深色下的对比度，再把思考入口写成一行会呼吸的提示"],
+		["d-think", "正在确认工具日志在深色下的对比度，再把思考入口写成一行会呼吸的提示"],
+	];
+	const tails = ["，而不是三个跳动的点", "；行高必须在流式期间保持不变", "；执行区只保留一行摘要", "，展开不能把消息撑高"];
+	let step = 0;
+	setInterval(() => {
+		step += 1;
+		for (const [id, base] of lines) {
+			const el = document.getElementById(id);
+			const extra = tails.join("").slice(0, (step * 3) % (tails.join("").length + 12));
+			el.textContent = base + extra;
+			el.parentElement.scrollLeft = el.parentElement.scrollWidth;
+		}
+	}, 260);
+
+	// Ticker for the running command.
+	const commands = ["运行 npm run build", "修改 ModelPicker.tsx", "搜索 src/web", "运行 npm run typecheck"];
+	let index = 0;
+	setInterval(() => {
+		index = (index + 1) % commands.length;
+		for (const id of ["a-run", "c-run", "d-run"]) {
+			const el = document.getElementById(id);
+			el.textContent = commands[index];
+			el.classList.remove("rolling");
+			void el.offsetWidth;
+			el.classList.add("rolling");
+		}
+		const count = document.getElementById("a-count");
+		if (count) count.textContent = `${(index % 5) + 1}/5`;
+	}, 2200);
+</script>
+</body>
+</html>

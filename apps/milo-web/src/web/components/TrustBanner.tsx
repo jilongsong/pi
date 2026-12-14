@@ -34,12 +34,12 @@ export function TrustBanner() {
 		<div
 			className={
 				trustRequired
-					? "mx-4 mb-2 flex items-start gap-2 rounded-[12px] border border-running-text/30 bg-running-text/5 px-3 py-2"
+					? "mx-4 mb-2 flex items-start gap-2 rounded-[12px] border border-primary/25 bg-accent/50 px-3 py-2"
 					: "mx-4 mb-2 flex items-center gap-2 rounded-[10px] bg-secondary/60 px-3 py-1.5"
 			}
 		>
 			{trustRequired ? (
-				<ShieldQuestion className="mt-0.5 size-4 shrink-0 text-running-text" />
+				<ShieldQuestion className="mt-0.5 size-4 shrink-0 text-primary" />
 			) : (
 				<ShieldCheck className="size-3.5 shrink-0 text-muted-foreground" />
 			)}

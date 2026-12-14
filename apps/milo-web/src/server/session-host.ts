@@ -18,9 +18,6 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
 	createAgentSessionServices,
-	createCodemodeExtension,
-	createMcpExtension,
-	createToolSearchExtension,
 	getAgentDir,
 	ModelRuntime,
 	ProjectTrustStore,
@@ -29,7 +26,9 @@ import {
 	type SessionInfo,
 	type SessionTreeNode,
 } from "@earendil-works/pi-coding-agent";
+import type { BrowserContextPayload } from "agent-browser";
 import type {
+	CreateProviderRequest,
 	ModelEdit,
 	ModelProviderPatch,
 	ModelSettingsResponse,
@@ -44,21 +43,28 @@ import type {
 	Usage,
 } from "../contract/api.ts";
 import type { UiEvent, UiMessage, UiTool } from "../contract/events.ts";
-import { ApprovalBroker, createApprovalExtension, type ApprovalDecision } from "./approvals.ts";
+import type { AutomationRunContext } from "./tools/automation.ts";
+import { ApprovalBroker, type ApprovalDecision } from "./approvals.ts";
 import {
 	addImportedModel,
 	applyModelEdit,
 	applyProviderPatch,
 	buildModelSettings,
+	createProviderEntry,
 	fetchRemoteModels,
 	loadModelsJson,
 	type ModelsJsonConfig,
 	readModelsJsonText,
 	removeModel,
+	removeProviderEntry,
 	restoreModelsJson,
 	writeModelsJson,
 } from "./model-settings.ts";
 import { EventProjector, firstUserText, toUiMessage } from "./project.ts";
+import { applyBuiltinTools } from "./tools/allowlist.ts";
+import { createHostExtensions } from "./tools/index.ts";
+import { BrowserContextStore } from "./tools/browser-context.ts";
+import type { HostExtensionProvider } from "./tools/types.ts";
 
 type KernelModel = {
 	provider: string;
@@ -72,7 +78,8 @@ type KernelModel = {
 export type HostEvent =
 	| { kind: "sessions_changed" }
 	| { kind: "session_status"; id: string; running: boolean }
-	| { kind: "session_deleted"; id: string };
+	| { kind: "session_deleted"; id: string }
+	| { kind: "automation_changed"; reason: "created" | "updated" | "deleted" | "run" | "scheduler" };
 
 type Subscriber = (event: UiEvent, seq: number) => void;
 
@@ -234,6 +241,7 @@ export class HostedSession {
 	readonly runtime: AgentSessionRuntime;
 	readonly broker: ApprovalBroker;
 	readonly host: SessionHost;
+	readonly browserContext: BrowserContextStore;
 
 	#session: AgentSession;
 	#projector: EventProjector;
@@ -256,10 +264,12 @@ export class HostedSession {
 		host: SessionHost;
 		runtime: AgentSessionRuntime;
 		broker: ApprovalBroker;
+		browserContext: BrowserContextStore;
 	}) {
 		this.host = options.host;
 		this.runtime = options.runtime;
 		this.broker = options.broker;
+		this.browserContext = options.browserContext;
 		this.#session = options.runtime.session;
 		this.id = this.#session.sessionId;
 		this.#projector = new EventProjector(this.id);
@@ -394,6 +404,7 @@ export class HostedSession {
 			persisted: Boolean(this.#session.sessionFile && existsSync(this.#session.sessionFile)),
 			projectTrusted: this.#session.settingsManager.isProjectTrusted(),
 			trustRequired: this.host.trustDecision(this.cwd) === null,
+			fullAccess: this.broker.fullAccess(),
 		};
 	}
 
@@ -452,6 +463,15 @@ export class HostedSession {
 		this.host.broadcastGlobal({ kind: "sessions_changed" });
 	}
 
+	/**
+	 * Set the metadata the next run sees. The page sends it with every prompt;
+	 * omitting it clears the previous tabs so a closed panel cannot leak stale
+	 * context into later turns.
+	 */
+	setBrowserContext(payload: BrowserContextPayload | null): void {
+		this.browserContext.set(payload);
+	}
+
 	async prompt(text: string, streamingBehavior?: "steer" | "followUp"): Promise<void> {
 		await this.#session.prompt(text, { streamingBehavior });
 	}
@@ -465,12 +485,26 @@ export class HostedSession {
 		this.#disposed = true;
 		this.#unsubscribe?.();
 		this.#unsubscribe = null;
+		this.browserContext.set(null);
 		this.broker.close();
 		await this.runtime.dispose();
 	}
 
 	decideApproval(id: string, decision: ApprovalDecision): boolean {
 		return this.broker.decide(id, decision);
+	}
+
+	/** Skip every tool approval for this workspace (persisted), or restore asking. */
+	setFullAccess(enabled: boolean): SessionSnapshot {
+		this.broker.setFullAccess(enabled);
+		this.broadcast({ kind: "full_access", enabled: this.broker.fullAccess() });
+		return this.snapshot();
+	}
+
+	/** Follow a switch already decided and persisted by another session in the workspace. */
+	adoptFullAccess(enabled: boolean): void {
+		this.broker.adoptFullAccess(enabled);
+		this.broadcast({ kind: "full_access", enabled: this.broker.fullAccess() });
 	}
 
 	#handle(event: AgentSessionEvent): void {
@@ -633,9 +667,15 @@ export class HostedSession {
 	}
 }
 
+/** Extra capabilities a host build can append to the built-in extension providers. */
+export interface SessionHostOptions {
+	extensionProviders?: readonly HostExtensionProvider[];
+}
+
 export class SessionHost {
 	#cwd = "";
 	#sessions = new Map<string, HostedSession>();
+	#extensionProviders: readonly HostExtensionProvider[];
 	/** In-flight runtime creation by session id; concurrent opens must not build two. */
 	#pendingHosts = new Map<string, Promise<HostedSession>>();
 	/** Auth and model catalog are agent-wide; every session shares one ModelRuntime. */
@@ -643,8 +683,14 @@ export class SessionHost {
 	#listeners = new Set<(event: HostEvent) => void>();
 	#currentId: string | null = null;
 	#trust: ProjectTrustStore | null = null;
+	/** Run metadata waiting for the session's extensions to be built, keyed by session id. */
+	#runContexts = new Map<string, AutomationRunContext>();
 	#sweep: ReturnType<typeof setInterval> | null = null;
 	#disposed = false;
+
+	constructor(options: SessionHostOptions = {}) {
+		this.#extensionProviders = options.extensionProviders ?? [];
+	}
 
 	async init(cwd: string): Promise<void> {
 		this.#cwd = cwd;
@@ -756,6 +802,22 @@ export class SessionHost {
 		await this.#dropEmpty(previousId, hosted.id);
 		this.broadcastGlobal({ kind: "sessions_changed" });
 		return hosted;
+	}
+
+	/**
+	 * Create a session for a background automation run. It deliberately does not
+	 * become the page's current session: the user may be reading another one.
+	 * The run context reaches the session's extensions through the factory.
+	 */
+	async createBackground(cwd: string, runContext: AutomationRunContext): Promise<HostedSession> {
+		const manager = SessionManager.create(cwd);
+		const id = manager.getSessionId();
+		this.#runContexts.set(id, runContext);
+		try {
+			return await this.#host(manager);
+		} finally {
+			this.#runContexts.delete(id);
+		}
 	}
 
 	async ensure(id: string): Promise<HostedSession> {
@@ -952,6 +1014,21 @@ export class SessionHost {
 		return hosted.snapshot();
 	}
 
+	/**
+	 * Switch the workspace's approval mode and tell every open session in that
+	 * workspace: each broker caches the flag, so a sibling would otherwise keep
+	 * asking (or keep skipping) until it restarted.
+	 */
+	async setFullAccess(id: string, enabled: boolean): Promise<SessionSnapshot> {
+		const hosted = await this.ensure(id);
+		const snapshot = hosted.setFullAccess(enabled);
+		for (const other of this.#sessions.values()) {
+			if (other === hosted || other.disposed || other.cwd !== hosted.cwd) continue;
+			other.adoptFullAccess(enabled);
+		}
+		return snapshot;
+	}
+
 	async setTrust(id: string, trusted: boolean): Promise<SessionSnapshot> {
 		const hosted = await this.ensure(id);
 		await this.#requireIdle(hosted);
@@ -966,12 +1043,15 @@ export class SessionHost {
 	async listModels(sessionId?: string): Promise<{
 		current: ReturnType<typeof toSummary> | null;
 		models: ReturnType<typeof toSummary>[];
-		providers: Array<{ id: string; configured: boolean; source?: string; label?: string; modelCount: number }>;
+		providers: Array<{ id: string; configured: boolean; source?: string; label?: string; custom: boolean; modelCount: number }>;
 	}> {
 		const hosted = sessionId ? await this.ensure(sessionId) : await this.#current();
 		const modelRuntime = hosted.session.modelRuntime;
 		const models: readonly KernelModel[] = modelRuntime.getModels();
-		const providers: Array<{ id: string; configured: boolean; source?: string; label?: string; modelCount: number }> = [];
+		// The page only surfaces allowlisted builtins plus providers defined in
+		// models.json, so the picker needs to know which is which.
+		const configProviders = new Set(Object.keys((await loadModelsJson()).providers));
+		const providers: Array<{ id: string; configured: boolean; source?: string; label?: string; custom: boolean; modelCount: number }> = [];
 		for (const provider of modelRuntime.getProviders()) {
 			const status = modelRuntime.getProviderAuthStatus(provider.id);
 			const modelCount = models.filter((model) => model.provider === provider.id).length;
@@ -981,6 +1061,7 @@ export class SessionHost {
 				configured: status.configured,
 				...(status.source ? { source: status.source } : {}),
 				...(status.label ? { label: status.label } : {}),
+				custom: configProviders.has(provider.id),
 				modelCount,
 			});
 		}
@@ -996,6 +1077,41 @@ export class SessionHost {
 	async modelSettings(): Promise<ModelSettingsResponse> {
 		const runtime = await this.#modelRuntimeFor();
 		return buildModelSettings(runtime, await loadModelsJson());
+	}
+
+	/** Create a provider in models.json. The kernel composes it once api and baseUrl are set. */
+	async createModelProvider(request: CreateProviderRequest): Promise<ModelSettingsResponse> {
+		const runtime = await this.#modelRuntimeFor();
+		if (runtime.getProvider(request.id)) {
+			throw new Error(`提供方 ${request.id} 已存在，请选择其他 ID`);
+		}
+		const config = await loadModelsJson();
+		if (Object.hasOwn(config.providers, request.id)) {
+			throw new Error(`提供方 ${request.id} 已在 models.json 中定义`);
+		}
+		await this.#mutateModelConfig((next) =>
+			createProviderEntry(next, request.id, { name: request.name, api: request.api, baseUrl: request.baseUrl }),
+		);
+		return this.modelSettings();
+	}
+
+	/**
+		 * Remove the provider's models.json entry. A provider that only exists there is
+		 * deleted outright; one that overlays a builtin keeps the builtin and only loses
+		 * the overrides. Sessions currently running one of its models must switch first.
+		 */
+	async deleteModelProvider(providerId: string): Promise<ModelSettingsResponse> {
+		for (const hosted of this.#sessions.values()) {
+			if (hosted.session.model?.provider === providerId) {
+				throw new Error("当前会话正在使用该提供方，请先切换到其他模型");
+			}
+		}
+		let removed = false;
+		await this.#mutateModelConfig((config) => {
+			removed = removeProviderEntry(config, providerId);
+		});
+		if (!removed) throw new Error(`提供方 ${providerId} 在 models.json 中没有可删除的配置`);
+		return this.modelSettings();
 	}
 
 	async updateModelProvider(providerId: string, patch: ModelProviderPatch): Promise<ModelSettingsResponse> {
@@ -1106,12 +1222,10 @@ export class SessionHost {
 			name: tool.name,
 			description: tool.description,
 			active: active.has(tool.name),
+			exposure: tool.exposure,
+			...(tool.namespace ? { namespace: tool.namespace.name } : {}),
+			source: tool.sourceInfo.path,
 		}));
-	}
-
-	async setTools(id: string, names: string[]): Promise<void> {
-		const hosted = await this.ensure(id);
-		hosted.session.setActiveToolsByName(names);
 	}
 
 	async exportSession(id: string, format: "html" | "jsonl"): Promise<{ content: string; filename: string; contentType: string }> {
@@ -1158,23 +1272,35 @@ export class SessionHost {
 
 	async #createHost(manager: SessionManager): Promise<HostedSession> {
 		const id = manager.getSessionId();
+		const runContext = this.#runContexts.get(id);
+		this.#runContexts.delete(id);
 		let hosted: HostedSession | undefined;
-		const broker = new ApprovalBroker({
-			onAsk: (request) => {
-				hosted?.broadcast({ kind: "approval", approval: request });
-				this.broadcastGlobal({ kind: "sessions_changed" });
+		const broker = new ApprovalBroker(
+			{
+				onAsk: (request) => {
+					hosted?.broadcast({ kind: "approval", approval: request });
+					this.broadcastGlobal({ kind: "sessions_changed" });
+				},
+				onResolved: (approvalId) => hosted?.broadcast({ kind: "approval_resolved", id: approvalId }),
 			},
-			onResolved: (approvalId) => hosted?.broadcast({ kind: "approval_resolved", id: approvalId }),
-		});
-		const runtime = await createAgentSessionRuntime(this.#factory(broker), {
+			manager.getCwd(),
+			undefined,
+			runContext ? { allowedTools: runContext.allowedTools, fullAccess: runContext.fullAccess } : null,
+		);
+		const browserContext = new BrowserContextStore();
+		const runtime = await createAgentSessionRuntime(this.#factory(broker, browserContext, runContext), {
 			cwd: manager.getCwd(),
 			agentDir: getAgentDir(),
 			sessionManager: manager,
 		});
-		hosted = new HostedSession({ host: this, runtime, broker });
+		hosted = new HostedSession({ host: this, runtime, broker, browserContext });
 		this.#sessions.set(id, hosted);
 		try {
 			await hosted.initialize();
+			// New chat sessions declare the allowlist; sessions with a recorded
+			// loadout keep their tools (including tool_search results) and only gain
+			// it. Automation sessions preserve `report` and the tools of their run.
+			applyBuiltinTools(hosted.session, { preserveExisting: runContext !== undefined });
 		} catch (error) {
 			this.#sessions.delete(id);
 			await hosted.dispose().catch(() => undefined);
@@ -1234,7 +1360,11 @@ export class SessionHost {
 		return promise;
 	}
 
-	#factory(broker: ApprovalBroker): CreateAgentSessionRuntimeFactory {
+	#factory(
+		broker: ApprovalBroker,
+		browserContext: BrowserContextStore,
+		runContext: AutomationRunContext | undefined,
+	): CreateAgentSessionRuntimeFactory {
 		return async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
 			const trust = this.trustDecision(cwd);
 			const services = await createAgentSessionServices({
@@ -1245,12 +1375,10 @@ export class SessionHost {
 					resolveProjectTrust: async () => trust ?? false,
 				},
 				resourceLoaderOptions: {
-					extensionFactories: [
-						createCodemodeExtension(),
-						createToolSearchExtension(),
-						createMcpExtension(),
-						createApprovalExtension(broker),
-					],
+					extensionFactories: createHostExtensions(
+						{ approvals: broker, browserContext, ...(runContext ? { runContext } : {}) },
+						this.#extensionProviders,
+					),
 				},
 			});
 			const created = await createAgentSessionFromServices({

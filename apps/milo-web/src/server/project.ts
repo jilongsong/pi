@@ -18,6 +18,7 @@ type LooseMessage = {
 	toolCallId?: unknown;
 	isError?: unknown;
 	errorMessage?: unknown;
+	stopReason?: unknown;
 	details?: unknown;
 };
 
@@ -126,6 +127,8 @@ export function toUiMessage(
 		typeof record.errorMessage === "string" && record.errorMessage.length > 0
 			? formatError(record.errorMessage)
 			: undefined;
+	// A stopped turn carries an error message too; the page shows it as "已停止".
+	const aborted = record.stopReason === "aborted";
 
 	return {
 		id,
@@ -134,6 +137,7 @@ export function toUiMessage(
 		blocks: toBlocks(record.content),
 		createdAt,
 		...(error ? { error } : {}),
+		...(aborted ? { aborted } : {}),
 	};
 }
 

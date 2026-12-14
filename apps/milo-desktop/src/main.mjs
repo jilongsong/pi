@@ -6,7 +6,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, Menu, nativeTheme, screen, shell } from "electron";
+import {
+	app,
+	BrowserWindow,
+	dialog,
+	ipcMain,
+	Menu,
+	nativeImage,
+	nativeTheme,
+	screen,
+	shell,
+	Tray,
+	WebContentsView,
+} from "electron";
+import { loadBrowserPackage, startBrowserHost } from "./browser-host.mjs";
 import { getFailurePage, getLoadingPage } from "./pages.mjs";
 import { isDirectory, readPreferences, writePreferences } from "./preferences.mjs";
 import { isServerAlive, pickFreePort, startServer, stopServer, waitForServer } from "./server-process.mjs";
@@ -35,6 +48,13 @@ const webRoot = packaged
 const MAX_RESTARTS = 5;
 const STABLE_AFTER_MS = 30_000;
 
+// The window is frameless: no native title bar and no window-control overlay, so
+// nothing of the OS paints over the page (an overlay showed as a white block on
+// the splash). The page draws its own controls and the shell moves the window
+// for them. macOS keeps its traffic lights.
+const IS_WINDOWS = process.platform === "win32";
+const IS_MAC = process.platform === "darwin";
+
 app.setName("Milo");
 
 let prefsFile = "";
@@ -51,6 +71,8 @@ let restartTimer = null;
 let stableTimer = null;
 let shutdownStarted = false;
 let rendererReloads = 0;
+let tray = null;
+let browserHost = null;
 
 if (!app.requestSingleInstanceLock()) {
 	app.quit();
@@ -59,11 +81,18 @@ if (!app.requestSingleInstanceLock()) {
 	void app.whenReady().then(bootstrap).catch(fatal);
 }
 
-app.on("window-all-closed", () => app.quit());
+// The window hides to the tray instead of closing, so this only fires on a real
+// quit path.
+app.on("window-all-closed", () => {
+	if (!tray) app.quit();
+});
 app.on("before-quit", (event) => {
 	quitting = true;
 	clearTimeout(restartTimer);
 	clearTimeout(stableTimer);
+	const browser = browserHost;
+	browserHost = null;
+	if (browser) void browser.stop().catch((error) => log(`browser stop failed: ${serializeError(error)}`));
 	if (shutdownStarted || !managedServer || !serverProcess) return;
 	// Ask the server to dispose the session (flush its JSONL) before killing it.
 	event.preventDefault();
@@ -78,7 +107,10 @@ async function bootstrap() {
 	log(`start version=${app.getVersion()} packaged=${packaged} dev=${devMode}`);
 	workspace = resolveWorkspace();
 	installMenu();
+	installIpc();
 	await createWindow();
+	await startBrowser();
+	createTray();
 	await connect();
 }
 
@@ -92,9 +124,12 @@ async function createWindow() {
 		minWidth: MIN_SIZE.width,
 		minHeight: MIN_SIZE.height,
 		show: false,
-		backgroundColor: nativeTheme.shouldUseDarkColors ? "#0c0c0d" : "#f7f7f7",
+		backgroundColor: nativeTheme.shouldUseDarkColors ? "#0b0b0d" : "#e8e8ea",
 		autoHideMenuBar: true,
 		title: "Milo",
+		// macOS keeps its traffic lights inset over the sidebar; everywhere else the
+		// page owns the whole frame and draws the controls.
+		...(IS_MAC ? { titleBarStyle: "hiddenInset" } : { frame: false }),
 		webPreferences: {
 			preload: path.join(here, "preload.cjs"),
 			contextIsolation: true,
@@ -109,9 +144,26 @@ async function createWindow() {
 	updateTitle();
 
 	window.once("ready-to-show", () => window.show());
-	window.on("close", () => saveWindowBounds(window));
+	// The page swaps its maximize icon from this; it cannot observe the window.
+	const sendMaximized = () => {
+		if (!window.isDestroyed()) window.webContents.send("window:maximized", window.isMaximized());
+	};
+	window.on("maximize", sendMaximized);
+	window.on("unmaximize", sendMaximized);
+	window.webContents.on("did-finish-load", sendMaximized);
+	window.on("close", (event) => {
+		saveWindowBounds(window);
+		if (quitting) return;
+		// Closing the window keeps Milo running for scheduled work; quit from the
+		// tray menu or the File menu.
+		event.preventDefault();
+		window.hide();
+	});
 	window.on("closed", () => {
-		if (mainWindow === window) mainWindow = null;
+		if (mainWindow === window) {
+			mainWindow = null;
+			browserHost?.setHostWindow(null);
+		}
 	});
 	window.webContents.on("did-finish-load", () => log(`page loaded: ${window.webContents.getURL()}`));
 	window.webContents.on("render-process-gone", (_event, details) => {
@@ -137,7 +189,35 @@ async function createWindow() {
 		openExternal(url);
 	});
 
-	await window.loadURL(getLoadingPage({ dark: nativeTheme.shouldUseDarkColors, workspace }));
+	await window.loadURL(getLoadingPage({ dark: nativeTheme.shouldUseDarkColors }));
+}
+
+/**
+ * Start the browser before the agent server so every server restart inherits a
+ * live bridge. A failure is logged and the app continues without browser tools.
+ */
+async function startBrowser() {
+	if (process.env.MILO_DESKTOP_BROWSER === "0") {
+		log("browser host disabled by MILO_DESKTOP_BROWSER=0");
+		return;
+	}
+	try {
+		browserHost = await startBrowserHost({
+			WebContentsView,
+			ipcMain,
+			getWindow: () => mainWindow,
+			getContentSize: (event) => {
+				const window = BrowserWindow.fromWebContents(event.sender);
+				if (!window || window.isDestroyed()) return { width: 0, height: 0 };
+				const [width, height] = window.getContentSize();
+				return { width, height };
+			},
+			browserPackage: loadBrowserPackage({ packaged, resourcesPath: process.resourcesPath }),
+			log,
+		});
+	} catch (error) {
+		log(`browser host failed: ${serializeError(error)}`);
+	}
 }
 
 async function connect() {
@@ -167,6 +247,9 @@ async function ensureServer() {
 				log(`adopted workspace from dev server: ${workspace}`);
 			}
 			log(`reusing dev server on ${devServerUrl}`);
+			if (browserHost) {
+				log("browser tools unavailable: the reused dev server was not started with the bridge env");
+			}
 			return devServerUrl;
 		}
 		return spawnServer(8787);
@@ -195,6 +278,7 @@ async function spawnServer(port) {
 		cwd: serverCwd,
 		env: {
 			...process.env,
+			...(browserHost ? browserHost.env : {}),
 			MILO_WEB_PORT: String(port),
 			MILO_WEB_CWD: workspace,
 			...(devMode ? {} : { MILO_WEB_WEB_ROOT: webRoot }),
@@ -335,7 +419,7 @@ function rotateLog(file) {
 
 async function showLoading() {
 	if (!mainWindow || mainWindow.isDestroyed()) return;
-	await mainWindow.loadURL(getLoadingPage({ dark: nativeTheme.shouldUseDarkColors, workspace }));
+	await mainWindow.loadURL(getLoadingPage({ dark: nativeTheme.shouldUseDarkColors }));
 }
 
 async function showFailure(message) {
@@ -431,9 +515,80 @@ function saveWindowBounds(window) {
 	writePreferences(prefsFile, { ...readPreferences(prefsFile), windowBounds: window.getBounds() });
 }
 
-function focusWindow() {
-	if (!mainWindow) return;
+/** The window controls live in the page now; these handlers move the window. */
+function installIpc() {
+	// Read by the preload before it exposes window.agentBrowser. The main page is
+	// loaded after startBrowser(), so it sees the final value; the loading page
+	// runs before it and simply gets false.
+	ipcMain.on("agent-browser:available", (event) => {
+		event.returnValue = browserHost !== null;
+	});
+	ipcMain.on("window:minimize", () => {
+		focusedWindow()?.minimize();
+	});
+	ipcMain.on("window:toggle-maximize", () => {
+		const window = focusedWindow();
+		if (!window) return;
+		if (window.isMaximized()) window.unmaximize();
+		else window.maximize();
+	});
+	ipcMain.on("window:close", () => {
+		focusedWindow()?.close();
+	});
+}
+
+function focusedWindow() {
+	const focused = BrowserWindow.getFocusedWindow();
+	if (focused && !focused.isDestroyed()) return focused;
+	if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+	return null;
+}
+
+function trayIconPath() {
+	return packaged
+		? path.join(process.resourcesPath, "icon.png")
+		: path.resolve(here, "..", "build", "icon.png");
+}
+
+/** The app lives in the tray: closing the window hides it, quitting is explicit. */
+function createTray() {
+	const image = nativeImage.createFromPath(trayIconPath());
+	if (image.isEmpty()) {
+		log(`tray icon missing: ${trayIconPath()}`);
+		return;
+	}
+	tray = new Tray(image.resize({ width: 16, height: 16 }));
+	tray.setToolTip("Milo");
+	tray.setContextMenu(
+		Menu.buildFromTemplate([
+			{ label: "显示 Milo", click: showWindow },
+			{ label: "打开工作区…", click: () => void chooseWorkspace() },
+			{ type: "separator" },
+			{
+				label: "退出 Milo",
+				click: () => {
+					quitting = true;
+					app.quit();
+				},
+			},
+		]),
+	);
+	tray.on("click", showWindow);
+	tray.on("double-click", showWindow);
+	log("tray ready");
+}
+
+function showWindow() {
+	if (!mainWindow || mainWindow.isDestroyed()) return;
 	if (mainWindow.isMinimized()) mainWindow.restore();
+	mainWindow.show();
+	mainWindow.focus();
+}
+
+function focusWindow() {
+	if (!mainWindow || mainWindow.isDestroyed()) return;
+	if (mainWindow.isMinimized()) mainWindow.restore();
+	mainWindow.show();
 	mainWindow.focus();
 }
 

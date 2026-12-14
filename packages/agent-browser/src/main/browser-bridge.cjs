@@ -155,20 +155,10 @@ function createBrowserBridge(options = {}) {
   let port = 0;
 
   /**
-   * AI 是否被允许读取浏览器内容。
-   *
-   * 默认 false（不授权）：浏览器是外部世界，可能带登录态与内部数据；
-   * 「没收到渲染层推送」必须等价于「用户没同意」，不能默认放行。
-   * 渲染层在挂载与偏好变化时通过 IPC（sime:browser-ai-read）推一次真值（见 browser-window.tsx）。
-   */
-  // options.aiReadEnabled 只给测试与调试用；生产路径由渲染层推送
-  let aiReadEnabled = options.aiReadEnabled === true;
-
-  /**
    * 是否允许 AI「自动展开」被收起的面板（用户偏好，默认允许）。
    *
    * 只约束 revealOnly 的 /open：模型显式调 browser_open（用户让它打开网页）不受影响。
-   * 与 aiReadEnabled 一样只能走进程内 setAutoReveal，不开放 HTTP 端点。
+   * 只能走进程内 setAutoReveal，不开放 HTTP 端点。
    */
   let autoRevealEnabled = options.autoRevealEnabled !== false;
 
@@ -181,30 +171,10 @@ function createBrowserBridge(options = {}) {
       throw error;
     }
 
-    // ── AI 读取授权闸 ─────────────────────────────────────────────
-    // bridge 只服务 AI（UI 通过 IPC 的 onStateChange 拿状态，不走这里），
-    // 所以关闭时可以全线拦截，不必区分「读」与「控制」。
-    // 403 + AI_DISABLED：工具侧能直接告诉模型「用户在浏览器里关了 AI 读取」，
-    // 而不是让它以为是页面问题反复重试。
-    // ⚠️ 这里不能有任何例外。授权状态只能通过进程内的 setAiRead() 改变，
-    // 绝不能开 HTTP 端点：bridge token 会注入 agent 子进程
-    //（buildBrowserBridgeEnv → AGENT_BROWSER_TOKEN），
-    // 一旦授权可走 HTTP，被拦的 agent 就能自己 POST 一下解闸——
-    // 控制面只能走进程内调用，token 鉴权的 HTTP 只用于数据面。
-    if (!aiReadEnabled) {
-      const error = new Error('AI reading of browser content is disabled by the user');
-      error.statusCode = 403;
-      error.code = 'AI_DISABLED';
-      // 明确不可重试：这是用户的开关决定，重试多少次都一样
-      error.retryable = false;
-      throw error;
-    }
-
-    // 只有「打开」与「查状态」在面板未打开时才放行；其余操作一律 409。
-    // 否则 ensureView 会悄悄建一个空视图，模型拿到的是「空页面」而不是
-    // 「你还没打开浏览器」这种可修正的提示。
+    // 只有「打开」与「查状态」在没有标签时才放行；其余操作一律 409。
+    // 面板折叠不算关闭：标签和 webContents 仍活着，读、点、输入都能继续。
     if (!ALLOWED_WHEN_CLOSED.has(pathname) && typeof panel.isOpen === 'function' && !panel.isOpen()) {
-      const error = new Error('browser panel is not open; call browser_open first');
+      const error = new Error('browser has no open tab; call browser_open first');
       error.statusCode = 409;
       error.code = 'browser-not-open';
       throw error;
@@ -242,7 +212,12 @@ function createBrowserBridge(options = {}) {
         // 只做「采集」不做「检索」：query 属于业务策略，放工具层（可单测、可调参）
         return panel.readPageBlocks({ maxBlocks: body.maxBlocks, maxChars: body.maxChars });
       case '/click':
-        return panel.click({ selector: body.selector, text: body.text, nth: body.nth });
+        return panel.click({
+          selector: body.selector,
+          text: body.text,
+          nth: body.nth,
+          realClick: body.realClick,
+        });
       case '/type':
         return panel.type({ selector: body.selector, text: body.text, submit: body.submit });
       case '/scroll':
@@ -303,8 +278,6 @@ function createBrowserBridge(options = {}) {
         sendJson(res, 401, { ok: false, error: { code: 'unauthorized', message: 'invalid bridge token' } });
         return;
       }
-      // 不暴露 aiReadEnabled：健康检查只告知「通道可用」，
-      // 把授权状态告诉持有 token 的调用方，等于给它一个探测开关的探针。
       sendJson(res, 200, { ok: true, data: { ready: true } });
       return;
     }
@@ -385,22 +358,13 @@ function createBrowserBridge(options = {}) {
     return { host, port, url: `http://${host}:${port}`, token };
   }
 
-  /**
-   * 供主进程的 IPC handler 调用：渲染层把用户偏好推上来时落到闭包变量。
-   * HTTP 侧不存在任何授权端点——控制面只能走进程内调用。
-   */
-  function setAiRead(enabled) {
-    aiReadEnabled = enabled === true;
-    return { enabled: aiReadEnabled };
-  }
-
   /** 供主进程的 IPC handler 调用：渲染层切换「允许 AI 自动展开」时落到闭包变量 */
   function setAutoReveal(enabled) {
     autoRevealEnabled = enabled !== false;
     return { enabled: autoRevealEnabled };
   }
 
-  return { start, stop, getEndpoint, handle, token, setAiRead, setAutoReveal };
+  return { start, stop, getEndpoint, handle, token, setAutoReveal };
 }
 
 /** Default env-var prefix; a host that runs two isolated bridges passes its own prefix. */

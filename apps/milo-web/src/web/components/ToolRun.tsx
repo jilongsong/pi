@@ -1,9 +1,10 @@
-// A run of tool calls rendered as a log, not as cards: one 28px row per step
-// behind a shared rule. A successful step carries no status mark at all; only a
-// running or failed step earns one. Rows speak in verbs (读取/运行/修改) so the
-// same line covers file edits, shell commands, MCP calls and tools added later.
-import { Check, ChevronRight, Copy } from "lucide-react";
-import { useState } from "react";
+// A run of tool calls rendered as a live log, not as cards: one summary line per
+// group and one line per step. Everything stays folded while it works — the
+// header carries the running step — and any row or group opens on click. Rows
+// speak in verbs (读取/运行/修改) so one line covers file edits, shell commands,
+// MCP calls and tools added later.
+import { Check, ChevronRight, Copy, SquareTerminal } from "lucide-react";
+import { useEffect, useState } from "react";
 import { cn } from "../lib/utils.ts";
 
 export type ToolStep = {
@@ -39,6 +40,29 @@ const VERBS: Record<string, string> = {
 	web_fetch: "抓取",
 	fetch: "抓取",
 	task: "委派",
+	browser_open: "打开网页",
+	browser_navigate: "浏览",
+	browser_history: "浏览",
+	browser_list_tabs: "列出标签",
+	browser_open_tab: "新建标签",
+	browser_close_tab: "关闭标签",
+	browser_switch_tab: "切换标签",
+	browser_snapshot: "读取页面",
+	browser_get_text: "读取正文",
+	browser_read: "读取正文",
+	browser_click: "点击",
+	browser_type: "输入",
+	browser_press_key: "按键",
+	browser_select_option: "选择",
+	browser_hover: "悬停",
+	browser_scroll: "滚动",
+	browser_wait_for: "等待",
+	browser_screenshot: "截图",
+	browser_evaluate: "执行脚本",
+	browser_console: "查看控制台",
+	browser_network: "查看网络",
+	browser_dialogs: "查看弹窗",
+	browser_set_dialog_policy: "设置弹窗策略",
 };
 
 function verbOf(name: string): string {
@@ -167,10 +191,15 @@ export function ToolRun({ steps }: { steps: ToolStep[] }) {
 function RunGroup({ steps }: { steps: ToolStep[] }) {
 	const running = steps.some((step) => step.state === "running");
 	const current = steps.find((step) => step.state === "running");
-	// Folded by default: the header carries the live state, the body is on demand.
+	// Folded by default, also while running: the header is the whole story until
+	// the user asks for the log.
 	const [open, setOpen] = useState(false);
-
-	const total = steps.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
+	const files = touchedFiles(steps);
+	const live = current ? `${verbOf(current.name)} ${current.target}` : "执行中";
+	const summary =
+		files > 0
+			? `已执行 ${steps.length} 个操作，已修改 ${files} 个文件`
+			: `已执行 ${steps.length} 个操作`;
 
 	return (
 		<div className="py-1">
@@ -178,57 +207,107 @@ function RunGroup({ steps }: { steps: ToolStep[] }) {
 				type="button"
 				onClick={() => setOpen((value) => !value)}
 				aria-expanded={open}
-				className="flex h-7 max-w-full items-center gap-1.5 text-[12px] leading-4 text-muted-foreground transition-colors hover:text-foreground"
+				className="flex h-7 max-w-full items-center gap-1.5 rounded-md pr-1 text-left text-[12px] leading-4 text-muted-foreground transition-colors duration-150 hover:text-foreground"
 			>
-				<ChevronRight className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
-				<span className="shrink-0">执行记录</span>
-				<span className="shrink-0 text-muted-foreground/50">·</span>
-				<span className="shrink-0">{steps.length} 步</span>
 				{running ? (
 					<>
-						<span className="ml-0.5 flex shrink-0 items-center gap-[3px]">
-							<span className="size-[3px] animate-pulse rounded-full bg-primary" />
-							<span className="size-[3px] animate-pulse rounded-full bg-primary [animation-delay:160ms]" />
-							<span className="size-[3px] animate-pulse rounded-full bg-primary [animation-delay:320ms]" />
-						</span>
-						<span className="min-w-0 max-w-[240px] truncate text-running-text">
-							{current ? `${verbOf(current.name)} ${current.target}` : "执行中"}
-						</span>
+						<span className="size-3 shrink-0 animate-spin rounded-full border-[1.5px] border-muted-foreground/25 border-t-foreground/70" />
+						<span className="shrink-0">正在执行中</span>
+						<span className="shrink-0 text-muted-foreground/40">·</span>
+						<RollingLine text={live} />
 					</>
-				) : total > 0 ? (
+				) : (
 					<>
-						<span className="shrink-0 text-muted-foreground/50">·</span>
-						<span className="shrink-0 tabular-nums">{formatDuration(total)}</span>
+						<SquareTerminal className="size-3.5 shrink-0 text-muted-foreground/80" />
+						<span className="shrink-0">{summary}</span>
+						<ChevronRight
+							className={cn(
+								"size-3 shrink-0 text-muted-foreground/60 transition-transform duration-200 ease-standard",
+								open && "rotate-90",
+							)}
+						/>
 					</>
-				) : null}
+				)}
 			</button>
-			{open ? (
-				<div className="mt-1 border-l border-border/70 pl-2.5">
-					{steps.map((step) => (
-						<ToolRow key={step.id} step={step} />
-					))}
+			<div className="disclose" data-open={open}>
+				<div>
+					{/* Capped: an expanded log scrolls instead of pushing the answer down. */}
+					<div className="mt-1 max-h-[132px] overflow-y-auto border-l border-border/70 pl-2">
+						{steps.map((step) => (
+							<ToolRow key={step.id} step={step} />
+						))}
+					</div>
 				</div>
-			) : null}
+			</div>
 		</div>
 	);
 }
 
-function ToolRow({ step }: { step: ToolStep }) {
-	// Every detail is on demand: a failed step is marked on the row, not opened for you.
-	const [open, setOpen] = useState(false);
-	const hasDetail = (step.output?.length ?? 0) > 0 || (step.patch?.length ?? 0) > 0;
-	const failed = step.state === "error";
+/** Tools whose target is the file they write. */
+const FILE_TOOLS = new Set(["write", "write_file", "edit", "multi_edit", "apply_patch"]);
+
+/** How many distinct files this run changed: by tool target, else by the patch header. */
+function touchedFiles(steps: ToolStep[]): number {
+	const paths = new Set<string>();
+	for (const step of steps) {
+		if (FILE_TOOLS.has(step.name) && step.target.length > 0) paths.add(step.target);
+		if (!step.patch) continue;
+		for (const line of step.patch.split("\n")) {
+			if (!line.startsWith("+++ ")) continue;
+			const value = line
+				.slice(4)
+				.trim()
+				.replace(/^[ab]\//, "");
+			if (value.length > 0 && value !== "/dev/null") paths.add(value);
+		}
+	}
+	return paths.size;
+}
+
+/**
+ * The running step rolls like a ticker: the previous command slides up and out
+ * while the next one rises into its place, so the header reads as a live feed
+ * instead of a static summary.
+ */
+function RollingLine({ text }: { text: string }) {
+	const [shown, setShown] = useState(text);
+	const [leaving, setLeaving] = useState<string | null>(null);
+
+	useEffect(() => {
+		if (text === shown) return;
+		setLeaving(shown);
+		setShown(text);
+		const timer = window.setTimeout(() => setLeaving(null), 220);
+		return () => window.clearTimeout(timer);
+	}, [shown, text]);
+
+	return (
+		<span className="relative block h-4 min-w-0 max-w-[340px] overflow-hidden">
+			{leaving === null ? null : (
+				<span className="absolute inset-x-0 top-0 animate-roll-out truncate">{leaving}</span>
+			)}
+			<span key={shown} className="block animate-roll-in truncate text-foreground/85">
+				{shown}
+			</span>
+		</span>
+	);
+}
+
+function ToolRow({ step }: { step: ToolStep }) {	const failed = step.state === "error";
 	const running = step.state === "running";
+	const hasDetail = (step.output?.length ?? 0) > 0 || (step.patch?.length ?? 0) > 0;
+	// Folded by default, also while running; the row opens on click.
+	const [open, setOpen] = useState(false);
 	const stats = step.patch ? patchStats(step.patch) : null;
 
 	const row = (
 		<>
 			{/* Fixed status gutter: a successful step is blank, not a green dot. */}
-			<span className="flex w-1.5 shrink-0 justify-center">
+			<span className="flex w-3 shrink-0 justify-center">
 				{failed ? (
 					<span className="size-1.5 rounded-full bg-destructive" />
 				) : running ? (
-					<span className="size-1.5 animate-pulse rounded-full bg-primary" />
+					<span className="size-3 animate-spin rounded-full border-[1.5px] border-muted-foreground/25 border-t-foreground/70" />
 				) : null}
 			</span>
 			<span
@@ -258,6 +337,16 @@ function ToolRow({ step }: { step: ToolStep }) {
 					{formatDuration(step.durationMs)}
 				</span>
 			) : null}
+			{hasDetail ? (
+				<ChevronRight
+					className={cn(
+						"size-3 shrink-0 text-muted-foreground/45 transition-transform duration-200 ease-standard",
+						open && "rotate-90",
+					)}
+				/>
+			) : (
+				<span className="w-3 shrink-0" />
+			)}
 		</>
 	);
 
@@ -280,12 +369,14 @@ function ToolRow({ step }: { step: ToolStep }) {
 					{row}
 				</div>
 			)}
-			{open ? (
-				<div className="pb-1 pl-3.5">
-					{step.patch ? <Diff patch={step.patch} /> : null}
-					{step.output ? <Output text={step.output} error={failed} /> : null}
+			<div className="disclose" data-open={open}>
+				<div>
+					<div className="pb-1 pl-5 pr-1">
+						{step.patch ? <Diff patch={step.patch} /> : null}
+						{step.output ? <Output text={step.output} error={failed} /> : null}
+					</div>
 				</div>
-			) : null}
+			</div>
 		</div>
 	);
 }

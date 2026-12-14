@@ -6,7 +6,7 @@
 // the request came from a direct tool or from a nested codemode call.
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type {
 	ExtensionAPI,
@@ -19,11 +19,45 @@ import type { UiApproval } from "../contract/events.ts";
 export type ApprovalDecision = "once" | "session" | "always" | "deny";
 
 /** Tools that only read state. Everything else asks; a read tool still cannot write. */
-const READ_ONLY_TOOLS = new Set(["read", "ls", "grep", "find", "glob", "web_search", "web_fetch", "fetch", "tool_search"]);
+const READ_ONLY_TOOLS = new Set([
+	"read",
+	"ls",
+	"grep",
+	"find",
+	"glob",
+	"web_search",
+	"web_fetch",
+	"fetch",
+	"tool_search",
+	// Browser reads stay behind the panel's own AI-read switch; they do not need a
+	// second confirmation. Navigating, clicking, typing and evaluating still ask.
+	"browser_list_tabs",
+	"browser_snapshot",
+	"browser_get_text",
+	"browser_read",
+	"browser_screenshot",
+	"browser_console",
+	"browser_network",
+	"browser_dialogs",
+	"browser_wait_for",
+	"browser_switch_tab",
+	"browser_scroll",
+	// Records the run's conclusion in memory; it writes nothing.
+	"report",
+]);
 
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 
-type ApprovalFile = { allowed: string[] };
+/** `allowed`: tool names allowed everywhere. `fullAccess`: workspaces that skip the ask entirely. */
+type ApprovalFile = { allowed: string[]; fullAccess: string[] };
+
+/** How a background automation run resolves approvals when no page is watching. */
+type UnattendedPolicy = {
+	/** Tool names this automation may call on top of the read-only baseline. */
+	readonly allowedTools: readonly string[];
+	/** True for the `fullAccess` access tier: nothing asks. */
+	readonly fullAccess: boolean;
+};
 
 type PendingApproval = {
 	request: UiApproval;
@@ -37,21 +71,33 @@ export type ApprovalHooks = {
 	onResolved: (id: string) => void;
 };
 
-/** Reads the persisted "always allow" list; a corrupt file is treated as empty, not fatal. */
-function readAllowedTools(path: string): Set<string> {
-	if (!existsSync(path)) return new Set();
+/**
+ * Workspace keys are paths: compare them case-insensitively on Windows, where
+ * the same directory can be spelled with different case, and verbatim elsewhere.
+ */
+function workspaceKey(path: string): string {
+	const absolute = resolve(path);
+	return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+
+/** Reads the persisted allow list and full-access workspaces; corrupt fields read as empty. */
+function readApprovalFile(path: string): { allowed: Set<string>; fullAccess: Set<string> } {
+	if (!existsSync(path)) return { allowed: new Set(), fullAccess: new Set() };
 	try {
 		const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<ApprovalFile>;
-		return new Set(Array.isArray(parsed.allowed) ? parsed.allowed.filter((name) => typeof name === "string") : []);
+		const strings = (value: unknown): string[] =>
+			Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+		return { allowed: new Set(strings(parsed.allowed)), fullAccess: new Set(strings(parsed.fullAccess)) };
 	} catch {
-		return new Set();
+		return { allowed: new Set(), fullAccess: new Set() };
 	}
 }
 
-function writeAllowedTools(path: string, allowed: Set<string>): void {
+function writeApprovalFile(path: string, allowed: Set<string>, fullAccess: Set<string>): void {
 	mkdirSync(dirname(path), { recursive: true });
 	const temporary = `${path}.tmp`;
-	writeFileSync(temporary, JSON.stringify({ allowed: [...allowed].sort() }, null, 2), "utf8");
+	const file: ApprovalFile = { allowed: [...allowed].sort(), fullAccess: [...fullAccess].sort() };
+	writeFileSync(temporary, JSON.stringify(file, null, 2), "utf8");
 	renameSync(temporary, path);
 }
 
@@ -59,22 +105,85 @@ export class ApprovalBroker {
 	#pending = new Map<string, PendingApproval>();
 	#sessionAllowed = new Set<string>();
 	#globalAllowed: Set<string>;
+	#fullAccessWorkspaces: Set<string>;
+	#fullAccess: boolean;
+	#unattended: UnattendedPolicy | null;
+	readonly #workspace: string;
 	readonly #path: string;
 	readonly #hooks: ApprovalHooks;
 
-	constructor(hooks: ApprovalHooks, agentDir = getAgentDir()) {
+	constructor(
+		hooks: ApprovalHooks,
+		workspace: string,
+		agentDir = getAgentDir(),
+		unattended: UnattendedPolicy | null = null,
+	) {
 		this.#hooks = hooks;
 		this.#path = join(agentDir, "milo-approvals.json");
-		this.#globalAllowed = readAllowedTools(this.#path);
+		this.#workspace = workspaceKey(workspace);
+		this.#unattended = unattended;
+		const file = readApprovalFile(this.#path);
+		this.#globalAllowed = file.allowed;
+		this.#fullAccessWorkspaces = file.fullAccess;
+		this.#fullAccess = this.#fullAccessWorkspaces.has(this.#workspace);
+	}
+
+	/** True when this workspace skips the ask for every tool. */
+	fullAccess(): boolean {
+		return this.#fullAccess || this.#unattended?.fullAccess === true;
+	}
+
+	/**
+	 * Turn the workspace's blanket allow on or off, and persist it. Enabling also
+	 * answers every request already waiting with "allow once", so no approval card
+	 * is left behind after the switch.
+	 */
+	setFullAccess(enabled: boolean): void {
+		if (enabled === this.#fullAccess) return;
+		this.adoptFullAccess(enabled);
+		try {
+			writeApprovalFile(this.#path, this.#globalAllowed, this.#fullAccessWorkspaces);
+		} catch {
+			// The switch still applies to this process; a read-only agent directory
+			// must not make the setting fail.
+		}
+	}
+
+	/**
+	 * Apply a decision already written by another session in the same workspace.
+	 * Brokers cache the flag, so every open session must hear about a switch.
+	 */
+	adoptFullAccess(enabled: boolean): void {
+		if (enabled === this.#fullAccess) return;
+		this.#fullAccess = enabled;
+		if (enabled) this.#fullAccessWorkspaces.add(this.#workspace);
+		else this.#fullAccessWorkspaces.delete(this.#workspace);
+		if (!enabled) return;
+		for (const id of [...this.#pending.keys()]) this.decide(id, "once");
 	}
 
 	/** True when the call needs a decision from the user. */
 	needsApproval(toolName: string): boolean {
+		if (this.fullAccess()) return false;
 		return (
 			!READ_ONLY_TOOLS.has(toolName) &&
 			!this.#sessionAllowed.has(toolName) &&
 			!this.#globalAllowed.has(toolName)
 		);
+	}
+
+	/**
+	 * An unattended run has nobody to ask. Anything outside its tier is refused
+	 * immediately, with a reason the run record can show, instead of waiting out
+	 * the five-minute timeout and then failing obscurely.
+	 */
+	#unattendedBlock(toolName: string): ToolCallEventResult | undefined {
+		if (!this.#unattended || this.#unattended.fullAccess) return undefined;
+		if (READ_ONLY_TOOLS.has(toolName) || this.#unattended.allowedTools.includes(toolName)) return undefined;
+		return {
+			block: true,
+			reason: `该自动化未获授权执行 ${toolName}。可在自动化设置里授权这个工具，或以「完全访问」重新运行。`,
+		};
 	}
 
 	pending(): UiApproval[] {
@@ -105,6 +214,8 @@ export class ApprovalBroker {
 	}
 
 	async request(event: ToolCallEvent, signal: AbortSignal | undefined): Promise<ToolCallEventResult | undefined> {
+		const unattendedBlock = this.#unattendedBlock(event.toolName);
+		if (unattendedBlock) return unattendedBlock;
 		if (!this.needsApproval(event.toolName)) return undefined;
 		if (signal?.aborted) return { block: true, reason: "已取消：会话已中止。" };
 
@@ -154,7 +265,7 @@ export class ApprovalBroker {
 			case "always":
 				this.#globalAllowed.add(event.toolName);
 				try {
-					writeAllowedTools(this.#path, this.#globalAllowed);
+					writeApprovalFile(this.#path, this.#globalAllowed, this.#fullAccessWorkspaces);
 				} catch {
 					// The allow decision still applies to this process; a read-only agent
 					// directory must not make the tool call fail.

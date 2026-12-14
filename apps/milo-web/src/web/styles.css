@@ -1,18 +1,22 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* The browser panel ships class names in .tsx, not in a compiled stylesheet. */
+@source "../../../../packages/agent-browser/ui";
+
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Apple-flavoured tokens. Colors are macOS system colors; the card tokens are
- * translucent on purpose: they are meant to sit over the page's light field and
- * be read through either `backdrop-blur` or LiquidGlass.
+ * macOS-flavoured tokens. Colors are the system palette; the card tokens are
+ * translucent on purpose: they sit over the page's light field and are read
+ * through backdrop-blur. Motion is the personality: one spring curve for
+ * panels, one fast curve for controls.
  */
 :root {
 	--radius: 0.875rem;
 
-	/* The canvas carries the tint and a faint blue bloom; the content island stays white. */
-	--background: #ededf0;
+	/* The canvas is the rail's material: the white island sits on it and separates by tone. */
+	--background: #e8e8ea;
 	--surface: #ffffff;
 	--foreground: #1d1d1f;
 
@@ -51,20 +55,17 @@
 	/* The composer is the only floating slab; keep its shadow soft and close. */
 	--composer-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 10px 28px -18px rgb(0 0 0 / 0.24),
 		inset 0 1px 0 var(--glass-highlight);
-	--composer-shadow-focus: 0 0 0 3px color-mix(in oklab, var(--primary) 12%, transparent),
-		0 10px 28px -18px rgb(0 0 0 / 0.24), inset 0 1px 0 var(--glass-highlight);
 
-	/* LiquidGlass rim: a bright hairline on light glass, a quiet one on dark. */
+	/* LiquidGlass rim: a bright hairline on light glass, a quiet one on dark (showcase only). */
 	--lg-rim: rgb(255 255 255 / 0.55);
 	--lg-rim-soft: rgb(255 255 255 / 0.3);
 	--lg-sheen: 1;
 }
 
 .dark {
-	--background: #0a0a0c;
+	--background: #0b0b0d;
 	--surface: #131315;
 	--foreground: #f5f5f7;
-
 
 	--card: rgb(28 28 30 / 0.6);
 	--card-foreground: #f5f5f7;
@@ -98,10 +99,7 @@
 
 	--composer-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 14px 32px -20px rgb(0 0 0 / 0.75),
 		inset 0 1px 0 var(--glass-highlight);
-	--composer-shadow-focus: 0 0 0 3px color-mix(in oklab, var(--primary) 18%, transparent),
-		0 14px 32px -20px rgb(0 0 0 / 0.75), inset 0 1px 0 var(--glass-highlight);
 
-	/* Match the card border: 12% white instead of a 55% white hairline. */
 	--lg-rim: rgb(255 255 255 / 0.12);
 	--lg-rim-soft: rgb(255 255 255 / 0.05);
 	--lg-sheen: 0.4;
@@ -134,13 +132,21 @@
 	--color-input: var(--input);
 	--color-ring: var(--ring);
 
+	/*
+	 * Latin and numerals carry the character; Chinese falls through to the system
+	 * faces (PingFang on macOS, YaHei on Windows). The stacks start with the SF
+	 * system faces so a Mac renders natively.
+	 */
 	--font-sans:
-		-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", "PingFang SC",
-		"Microsoft YaHei", sans-serif;
-	--font-mono: "SF Mono", ui-monospace, "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+		"Instrument Sans Variable", "Instrument Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+		"Segoe UI", "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+	--font-mono:
+		"Spline Sans Mono Variable", "Spline Sans Mono", ui-monospace, "SF Mono", "JetBrains Mono",
+		"Cascadia Code", Consolas, monospace;
 
-	/* One curve for every transition in the app. */
-	--ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+	/* Two curves: spring for large surfaces, fast-out for small controls. */
+	--ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+	--ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
 
 	--radius-sm: calc(var(--radius) - 6px);
 	--radius-md: calc(var(--radius) - 3px);
@@ -171,9 +177,9 @@
 	}
 
 	/*
-	 * Scrollbars are hidden app-wide. The page still scrolls by wheel, trackpad
-	 * and keyboard; only the chrome is gone, which keeps the surfaces quiet and
-	 * the panel edges clean.
+	 * Scrollbars are hidden app-wide. Every area still scrolls by wheel,
+	 * trackpad, keyboard and drag; only the chrome is gone, which keeps the
+	 * surfaces quiet and the panel edges clean.
 	 */
 	* {
 		scrollbar-width: none;
@@ -186,24 +192,143 @@
 	}
 }
 
-/* A cheap glass for surfaces that do not need SVG refraction. */
 /*
- * The window canvas: a cool tint with one soft bloom in the top-left, so the
- * sidebar has depth without a material of its own. The white island sits on
- * top of it and separates by tone only; no border anywhere.
+ * The window canvas is a flat tint. The white island sits on top of it and
+ * separates by tone only; no bloom, no border anywhere.
  */
 @utility app-canvas {
-	background:
-		radial-gradient(760px 420px at 4% -6%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 68%),
-		var(--background);
+	background: var(--background);
 }
 
-@utility glass-surface {
-	background: var(--card);
-	backdrop-filter: blur(28px) saturate(180%);
-	-webkit-backdrop-filter: blur(28px) saturate(180%);
-	border: 1px solid var(--border);
-	box-shadow: var(--glass-shadow);
+/*
+ * Animated disclosure: a grid row that grows from 0fr to 1fr, so sections of
+ * unknown height open and close smoothly instead of appearing. The child fades
+ * and drifts in as the height settles.
+ */
+@utility disclose {
+	display: grid;
+	grid-template-rows: 0fr;
+	transition: grid-template-rows 260ms var(--ease-standard);
+}
+.disclose[data-open="true"] {
+	grid-template-rows: 1fr;
+}
+.disclose > * {
+	overflow: hidden;
+	min-height: 0;
+	opacity: 0;
+	transform: translateY(-2px);
+	transition:
+		opacity 150ms ease-out,
+		transform 200ms var(--ease-standard);
+}
+.disclose[data-open="true"] > * {
+	opacity: 1;
+	transform: none;
+	transition:
+		opacity 220ms ease-out 60ms,
+		transform 240ms var(--ease-standard);
+}
+
+/*
+ * A live thought is one line pinned to its newest text. The left edge fades so
+ * it reads as a line that keeps going; the right edge stays sharp because the
+ * newest words arrive there.
+ */
+@utility thinking-stream {
+	min-width: 0;
+	flex: 1;
+	overflow: hidden;
+	white-space: nowrap;
+	mask-image: linear-gradient(to right, transparent 0, #000 20px);
+	-webkit-mask-image: linear-gradient(to right, transparent 0, #000 20px);
+}
+
+/* A command rolls in as the previous one rolls out, like a ticker. */
+@keyframes pi-roll-in {
+	from { transform: translateY(110%); opacity: 0; }
+	to { transform: none; opacity: 1; }
+}
+@keyframes pi-roll-out {
+	from { transform: none; opacity: 1; }
+	to { transform: translateY(-110%); opacity: 0; }
+}
+.animate-roll-in {
+	animation: pi-roll-in 220ms var(--ease-standard) both;
+}
+.animate-roll-out {
+	animation: pi-roll-out 200ms var(--ease-standard) both;
+}
+
+/*
+ * Desktop window chrome. The shell hides the native frame, so the app's first
+ * rows are the drag region and the window controls float over the island's
+ * right edge. Buttons inside a drag region opt out, or they would swallow the
+ * click into a window drag.
+ */
+[data-desktop] .app-drag {
+	-webkit-app-region: drag;
+}
+[data-desktop] .app-drag :is(button, a, input, textarea, select, [role="button"], [tabindex]) {
+	-webkit-app-region: no-drag;
+}
+/* macOS: the traffic lights sit over the sidebar's top-left corner. */
+[data-desktop="darwin"] .window-traffic-inset {
+	padding-left: 84px;
+}
+
+/*
+ * The bot's idle motion. Geometry lives in Bot.tsx; only the classed parts move
+ * here. The body breathes up and down, the mask-cut eyes blink on a slower
+ * cycle, and the whole head tilts when hovered. Moods override the same parts:
+ * "thinking" holds the eyes open and lets them drift while the bob quickens.
+ */
+@keyframes milo-bot-bob {
+	0%, 100% { transform: translateY(0); }
+	50% { transform: translateY(-0.6px); }
+}
+@keyframes milo-bot-blink {
+	0%, 91%, 100% { transform: scaleY(1); }
+	94%, 96% { transform: scaleY(0.08); }
+}
+@keyframes milo-bot-scan {
+	0%, 100% { transform: translate(-0.4px, -1px); }
+	50% { transform: translate(0.4px, -1px); }
+}
+.milo-bot {
+	transition: transform 320ms var(--ease-spring);
+}
+.milo-bot:hover {
+	transform: rotate(-6deg);
+}
+.milo-bot__body {
+	animation: milo-bot-bob 4.8s var(--ease-standard) infinite;
+}
+.milo-bot__eye {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: milo-bot-blink 5.6s var(--ease-standard) infinite;
+}
+/* Thinking: eyes up and scanning, no blink, a slightly quicker breath. */
+.milo-bot--thinking .milo-bot__body {
+	animation-duration: 2.6s;
+}
+.milo-bot--thinking .milo-bot__eye {
+	animation: milo-bot-scan 2.8s var(--ease-standard) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+	.milo-bot,
+	.milo-bot__body,
+	.milo-bot__eye,
+	.animate-roll-in,
+	.animate-roll-out {
+		animation: none;
+		transition: none;
+	}
+	.disclose,
+	.disclose > * {
+		transition: none;
+	}
 }
 
 /*
@@ -211,60 +336,23 @@
  * the rail is chrome, the thread has no material at all.
  */
 @utility composer-shell {
-	/* No ambient field behind it any more, so the edge has to be a hairline. */
 	border: 1px solid var(--border);
-	background: rgb(255 255 255 / 0.8);
+	background: var(--surface);
 	box-shadow: var(--composer-shadow);
-	backdrop-filter: blur(28px) saturate(180%);
-	-webkit-backdrop-filter: blur(28px) saturate(180%);
+	/* No backdrop blur: the slab is opaque anyway, and the filter repainted this
+	   area every streaming frame on Windows. */
 }
 .dark .composer-shell {
 	border-color: rgb(255 255 255 / 0.1);
-	background: rgb(30 30 32 / 0.82);
+	background: #1e1e20;
 }
 .composer-shell:focus-within {
 	border-color: color-mix(in oklab, var(--primary) 26%, var(--border));
-	box-shadow: var(--composer-shadow-focus);
-}
-
-/*
- * Content dissolves before it reaches the composer instead of being cut by it.
- * The composer sits in flow, so this fade only ever touches the last few lines.
- */
-@utility thread-fade {
-	mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 64px), transparent 100%);
-	-webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 64px), transparent 100%);
-}
-
-/* The 1px top highlight that makes glass read as glass. */
-@utility glass-edge {
-	position: relative;
-}
-@utility glass-surface-edge {
-	content: "";
-	position: absolute;
-	inset: 0 0 auto 0;
-	height: 1px;
-	background: linear-gradient(90deg, transparent, var(--glass-highlight), transparent);
-	pointer-events: none;
-}
-
-/*
- * LiquidGlass paints its own drop shadow on `.glass` (8rem black at 0.75 alpha
- * in its light preset). Constrain it to this app's scale without touching the
- * library's inline styles, which cannot be overridden by props.
- */
-.pi-glass .glass {
 	box-shadow:
-		0 1px 2px rgb(0 0 0 / 0.06),
-		0 24px 64px -28px rgb(0 0 0 / 0.45) !important;
+		0 0 0 3px color-mix(in oklab, var(--primary) 12%, transparent),
+		var(--composer-shadow);
 }
 
-.dark .pi-glass .glass {
-	box-shadow:
-		0 1px 2px rgb(0 0 0 / 0.5),
-		0 28px 72px -28px rgb(0 0 0 / 0.95) !important;
-}
 /* Entrance animations for overlays. Kept as plain CSS: the utilities from
  * tw-animate-css rewrite `transform`, which would drop the centering translate
  * on a fixed dialog. */
@@ -280,23 +368,47 @@
 	from { transform: translateY(100%); }
 	to { transform: translateY(0); }
 }
-/* History panel and its rows enter with a small drift, never a bounce. */
+/* Side panels and their rows enter with a small drift, never a bounce. */
 @keyframes pi-panel-in {
 	from { opacity: 0; transform: translateX(10px); }
 	to { opacity: 1; transform: none; }
 }
-.animate-panel-in { animation: pi-panel-in 260ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+.animate-panel-in { animation: pi-panel-in 260ms var(--ease-spring) both; }
 .animate-overlay-in { animation: pi-overlay-in 180ms ease-out; }
-.animate-dialog-in { animation: pi-dialog-in 220ms cubic-bezier(0.22, 1, 0.36, 1); }
-.animate-sheet-in { animation: pi-sheet-in 280ms cubic-bezier(0.22, 1, 0.36, 1); }
+.animate-dialog-in { animation: pi-dialog-in 220ms var(--ease-standard); }
+.animate-sheet-in { animation: pi-sheet-in 280ms var(--ease-standard); }
+
+/*
+ * A message enters with a small rise the first time it mounts; keyed turns make
+ * this run exactly once per turn.
+ */
+@keyframes pi-rise-in {
+	from { opacity: 0; transform: translateY(6px); }
+	to { opacity: 1; transform: none; }
+}
+.animate-rise { animation: pi-rise-in 320ms var(--ease-standard) both; }
+
+/*
+ * LiquidGlass paints its own drop shadow on `.glass` (8rem black at 0.75 alpha
+ * in its light preset). Constrain it to this app's scale without touching the
+ * library's inline styles; only the standalone showcase still uses it.
+ */
+.pi-glass .glass {
+	box-shadow:
+		0 1px 2px rgb(0 0 0 / 0.06),
+		0 24px 64px -28px rgb(0 0 0 / 0.45) !important;
+}
+.dark .pi-glass .glass {
+	box-shadow:
+		0 1px 2px rgb(0 0 0 / 0.5),
+		0 28px 72px -28px rgb(0 0 0 / 0.95) !important;
+}
 /*
  * `screen` lifts the rim on a light field, which is what makes glass read as
  * glass there. On black it adds the hairline on top of the backdrop and looks
  * brighter than the 12% white it actually is, so dark mode blends normally.
  */
 .dark [data-rim] {
-	mix-blend-mode: normal;
-}.dark [data-rim] {
 	mix-blend-mode: normal;
 }
 
@@ -320,27 +432,20 @@
 .md p {
 	margin: 0 0 10px;
 }
+/*
+ * Headings are body size and differ by weight alone: in a conversation the
+ * answer is the page, and a report heading must not turn it into a second
+ * document or shout over the prose around it.
+ */
 .md h1,
 .md h2,
 .md h3,
 .md h4 {
-	margin: 16px 0 7px;
-	font-weight: 600;
-	line-height: 1.42;
-	letter-spacing: -0.012em;
-}
-.md h1 {
-	font-size: 17px;
-}
-.md h2 {
-	font-size: 15.5px;
-}
-.md h3 {
-	font-size: 14.5px;
-}
-.md h4 {
+	margin: 12px 0 5px;
 	font-size: 14px;
-	color: var(--muted-foreground);
+	font-weight: 600;
+	line-height: 22px;
+	letter-spacing: -0.003em;
 }
 .md ul,
 .md ol {
@@ -432,4 +537,13 @@
 .md input[type="checkbox"] {
 	margin: 0 0.4em 0 0;
 	vertical-align: middle;
+}
+
+/* The picker wheel keeps native scrolling but hides the scrollbar. */
+.wheel-scroll {
+	scrollbar-width: none;
+	-ms-overflow-style: none;
+}
+.wheel-scroll::-webkit-scrollbar {
+	display: none;
 }

@@ -43,7 +43,6 @@ import {
 	DEFAULT_LABELS,
 	type NewTabBranding,
 	type NewTabShortcut,
-	aiReadPreference,
 	autoRevealPreference,
 } from "./defaults.ts";
 import type { BooleanPreference } from "./preferences.ts";
@@ -64,9 +63,16 @@ export interface BrowserWindowProps {
 	shortcuts?: NewTabShortcut[];
 	/** Search URL prefix used when the omnibox input is not an address. */
 	searchBase?: string;
-	preferences?: { aiRead?: BooleanPreference; autoReveal?: BooleanPreference };
+	preferences?: { autoReveal?: BooleanPreference };
 	/** Custom store for a second panel or for tests; defaults to the module singleton. */
 	store?: BrowserUiStore;
+	/**
+	 * Pixels reserved above the tab strip for host chrome (a frameless window's
+	 * controls). The placeholder and the native view move down with it.
+	 */
+	topInset?: number;
+	/** Host classes, for example a surface color matching the surrounding panel. */
+	className?: string;
 }
 
 export function BrowserWindow({
@@ -78,10 +84,11 @@ export function BrowserWindow({
 	searchBase,
 	preferences,
 	store = browserUiStore,
+	topInset = 0,
+	className,
 }: BrowserWindowProps) {
 	const api = apiProp !== undefined ? apiProp : getBrowserApi();
 	const labels: BrowserLabels = { ...DEFAULT_LABELS, ...labelOverrides };
-	const aiRead = preferences?.aiRead ?? aiReadPreference;
 	const autoReveal = preferences?.autoReveal ?? autoRevealPreference;
 
 	const ui = useBrowserUi(store);
@@ -169,26 +176,7 @@ export function BrowserWindow({
 					})
 				: () => {};
 
-		// AI-read authorization: push it from the panel host, which stays mounted across
-		// view switches. Pushing from the context bar would miss changes while it is unmounted.
-		// Old shells may not implement it: warn once when the user enables it, otherwise the
-		// switch would look on while the main process keeps treating it as off.
-		let warnedUnsupported = false;
-		const pushAiRead = (next: boolean) => {
-			if (typeof api.setAiRead === "function") {
-				void api.setAiRead(next).catch(() => {});
-				return;
-			}
-			if (next && !warnedUnsupported) {
-				warnedUnsupported = true;
-				console.warn("[agent-browser] this shell does not support AI read authorization; the switch has no effect");
-			}
-		};
-
-		pushAiRead(aiRead.read());
-		const offAiRead = aiRead.subscribe(pushAiRead);
-
-		// Auto-reveal: same push path, only affects the tool layer's revealOnly /open.
+		// Auto-reveal: only affects the tool layer's revealOnly /open.
 		const pushAutoReveal = (next: boolean) => {
 			if (typeof api.setAutoReveal === "function") {
 				void api.setAutoReveal(next).catch(() => {});
@@ -204,6 +192,10 @@ export function BrowserWindow({
 				// A newer broadcast arrived while this reply was in flight: the broadcast wins.
 				if (stateEpochRef.current !== epoch) return;
 				applyState(initial);
+				// The page reloaded while the panel was visible: the agent's show
+				// request was broadcast before this mount and is gone. Restore the
+				// panel, but not when the user collapsed it (visible is false).
+				if (initial.open && initial.visible) store.open();
 			})
 			.catch(() => {
 				/* older shells may not implement getState */
@@ -213,10 +205,9 @@ export function BrowserWindow({
 			offState();
 			offShow();
 			offCommand();
-			offAiRead();
 			offAutoReveal();
 		};
-	}, [api, applyState, aiRead, autoReveal, store]);
+	}, [api, applyState, autoReveal, store]);
 
 	// Re-fetch state on every collapse -> expand: tabs may have been closed (by the user or
 	// an agent) while collapsed, so the local snapshot would be stale.
@@ -466,8 +457,12 @@ export function BrowserWindow({
 			className={cn(
 				"relative flex h-full min-h-0 flex-col border-l bg-background",
 				maximized ? "flex-1" : "shrink min-w-[min(360px,45%)]",
+				className,
 			)}
-			style={maximized ? undefined : { width: `${ui.width}px` }}
+			style={{
+				...(maximized ? {} : { width: `${ui.width}px` }),
+				...(topInset > 0 ? { paddingTop: `${topInset}px` } : {}),
+			}}
 		>
 			{/* Left drag handle: 8px hit area, 1px visual border (DevTools feel). */}
 			{!maximized && (
@@ -513,7 +508,6 @@ export function BrowserWindow({
 				onToggleMaximize={() => store.toggleMaximize()}
 				onCloseBrowser={handleCloseBrowser}
 				labels={labels}
-				preferences={{ aiRead }}
 			/>
 
 			<div className="relative min-h-0 flex-1">

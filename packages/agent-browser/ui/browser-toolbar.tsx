@@ -21,12 +21,11 @@ import {
 	SquareArrowOutUpRight,
 	X,
 } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useEffect, useState } from "react";
+import { type KeyboardEvent, type RefObject } from "react";
 
 import type { BrowserTab } from "../src/types.ts";
 import { cn } from "./cn.ts";
-import { type BrowserLabels, aiReadPreference } from "./defaults.ts";
-import type { BooleanPreference } from "./preferences.ts";
+import type { BrowserLabels } from "./defaults.ts";
 
 export interface BrowserToolbarProps {
 	activeTab: BrowserTab | null;
@@ -46,7 +45,6 @@ export interface BrowserToolbarProps {
 	onEditingChange: (editing: boolean) => void;
 	inputRef: RefObject<HTMLInputElement | null>;
 	labels: BrowserLabels;
-	preferences?: { aiRead?: BooleanPreference };
 }
 
 function NavButton({
@@ -90,16 +88,7 @@ export function BrowserToolbar({
 	onEditingChange,
 	inputRef,
 	labels,
-	preferences,
 }: BrowserToolbarProps) {
-	const aiReadPref = preferences?.aiRead ?? aiReadPreference;
-	const [aiRead, setAiRead] = useState(false);
-
-	useEffect(() => {
-		setAiRead(aiReadPref.read());
-		return aiReadPref.subscribe(setAiRead);
-	}, [aiReadPref]);
-
 	const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
 		if (event.key === "Enter") {
 			event.preventDefault();
@@ -165,39 +154,6 @@ export function BrowserToolbar({
 					/>
 				</div>
 			</form>
-
-			{/*
-				The only feature switch: tells the user whether AI may read this browser.
-				It is a switch, not an action button, because it has no preset purpose.
-			*/}
-			<button
-				type="button"
-				onClick={() => aiReadPref.write(!aiRead)}
-				aria-pressed={aiRead}
-				title={aiRead ? labels.aiReadOn : labels.aiReadOff}
-				className={cn(
-					"ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-colors",
-					aiRead
-						? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700"
-						: "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-				)}
-			>
-				<span
-					className={cn(
-						"relative inline-block h-3 w-[22px] shrink-0 rounded-full transition-colors",
-						aiRead ? "bg-emerald-500" : "bg-input",
-					)}
-					aria-hidden="true"
-				>
-					<span
-						className={cn(
-							"absolute top-0.5 size-2 rounded-full bg-background shadow transition-all",
-							aiRead ? "left-[12px]" : "left-0.5",
-						)}
-					/>
-				</span>
-				{labels.aiLabel}
-			</button>
 
 			<NavButton label={maximized ? labels.restore : labels.maximize} onClick={onToggleMaximize}>
 				{maximized ? (

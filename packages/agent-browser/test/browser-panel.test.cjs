@@ -683,15 +683,8 @@ describe('createBrowserPanel · 布局与激活', () => {
     expect(tab.headings).toEqual([]);
   });
 
-  it('setAiRead 只认严格 true，且返回当前值', () => {
-    const { panel } = setup();
-    expect(panel.setAiRead(true)).toEqual({ enabled: true });
-    expect(panel.setAiRead('false')).toEqual({ enabled: false });
-    expect(panel.setAiRead(undefined)).toEqual({ enabled: false });
-  });
-
-  it('面板收起（上报 visible:false）后 isOpen 为 false，标签仍在', async () => {
-    // 语义：关闭浏览器只隐藏视图，AI 应该立即读不到——不然界面上安静了、背后还在读。
+  it('面板收起（上报 visible:false）后 isOpen 仍为 true，标签与能力保留', async () => {
+    // 折叠只是布局状态：视图收敛成 0 尺寸，但页面和 webContents 仍然活着。
     const { panel } = setup();
     await panel.open('example.com');
     panel.setBounds(
@@ -705,8 +698,7 @@ describe('createBrowserPanel · 布局与激活', () => {
       { x: 0, y: 0, width: 0, height: 0, visible: false },
       { width: 1200, height: 900 },
     );
-    expect(panel.isOpen()).toBe(false);
-    // 标签不被销毁，只是不可读
+    expect(panel.isOpen()).toBe(true);
     expect(panel.getState().tabCount).toBe(1);
   });
 
@@ -910,6 +902,29 @@ describe('createBrowserPanel · 操作与状态', () => {
     expect(snap.title).toBe('Example');
     expect(snap.tabId).toBe(panel.getState().tabs[0].id);
     expect(snap.text).toContain('已截断');
+  });
+
+  it('readPageBlocks 调用分块脚本并返回语义块', async () => {
+    // 回归：buildPageBlocksScript 曾因 require 写在函数作用域内而变成未定义。
+    const { panel, instances } = setup();
+    await panel.open('example.com');
+    const wc = instances[0].webContents;
+    wc.scriptResult = {
+      url: 'https://example.com',
+      title: 'Example',
+      blocks: [{ index: 0, tag: 'p', text: 'hello', chars: 5, headingPath: [], anchor: null }],
+      outline: [],
+      totalChars: 5,
+      totalBlocks: 1,
+      truncated: false,
+      frames: { total: 0, sameOrigin: 0, crossOrigin: 0 },
+      stats: { hidden: 0, skipped: 0, duplicates: 0, fallback: false },
+      elapsedMs: 1,
+    };
+    const result = await panel.readPageBlocks({});
+    expect(result.blocks).toHaveLength(1);
+    expect(result.blocks[0].text).toBe('hello');
+    expect(wc.lastScript).toContain('document');
   });
 
   it('状态广播包含 tabs、favicon 与 loading', async () => {

@@ -4,11 +4,14 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
+import { parseBrowserContextPayload } from "agent-browser";
 import {
 	approvalDecisionSchema,
 	compactRequestSchema,
+	createProviderRequestSchema,
 	editMessageRequestSchema,
 	forkRequestSchema,
+	fullAccessRequestSchema,
 	importModelsRequestSchema,
 	modelEditSchema,
 	modelProviderPatchSchema,
@@ -18,10 +21,18 @@ import {
 	renameRequestSchema,
 	setModelRequestSchema,
 	setThinkingRequestSchema,
-	setToolsRequestSchema,
 	trustRequestSchema,
 } from "../contract/api.ts";
+import {
+	automationInputSchema,
+	automationPatchSchema,
+	schedulePreviewRequestSchema,
+} from "../contract/automations.ts";
 import type { UiEvent } from "../contract/events.ts";
+import { AutomationRunner } from "./automation-runner.ts";
+import { AutomationService } from "./automation-service.ts";
+import { AutomationStore } from "./automation-store.ts";
+import { AutomationScheduler } from "./scheduler.ts";
 import { SessionHost, type HostedSession } from "./session-host.ts";
 
 // The desktop shell launches this process with ELECTRON_RUN_AS_NODE=1. Keeping it
@@ -34,6 +45,26 @@ const cwd = process.env.MILO_WEB_CWD ?? process.cwd();
 
 const host = new SessionHost();
 await host.init(cwd);
+
+// Automations: one store, one runner, one scheduler for the whole process. The
+// scheduler is a single timer, so a sleeping laptop wakes it on the next tick
+// rather than firing a backlog of interval callbacks.
+const automationStore = new AutomationStore();
+const automationRunner = new AutomationRunner(host, automationStore);
+const scheduler = new AutomationScheduler({
+	host,
+	store: automationStore,
+	runner: automationRunner,
+	onChange: () => host.broadcastGlobal({ kind: "automation_changed", reason: "scheduler" }),
+});
+const automations = new AutomationService({
+	host,
+	store: automationStore,
+	runner: automationRunner,
+	scheduler,
+	onChange: () => host.broadcastGlobal({ kind: "automation_changed", reason: "updated" }),
+});
+scheduler.start();
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -163,6 +194,9 @@ app.post("/api/v1/sessions/:id/prompt", async (c) => {
 	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
 	try {
 		const hosted = await host.ensure(c.req.param("id"));
+		// Set before the run starts so the first request already carries the tabs.
+		// Missing context clears stale metadata from an earlier turn.
+		hosted.setBrowserContext(parseBrowserContextPayload(parsed.data.browserContext));
 		// Not awaited: the turn can run for minutes, the answer goes over SSE.
 		void hosted.prompt(parsed.data.text, parsed.data.streamingBehavior).catch((error: unknown) => {
 			hosted.broadcast({ kind: "error", message: errorMessage(error) });
@@ -175,8 +209,12 @@ app.post("/api/v1/sessions/:id/prompt", async (c) => {
 
 app.post("/api/v1/sessions/:id/abort", async (c) => {
 	try {
-		await (await host.ensure(c.req.param("id"))).abort();
-		return c.json({ ok: true });
+		const hosted = await host.ensure(c.req.param("id"));
+		// Do not wait for the kernel to settle: a tool that ignores the signal may
+		// hold that promise, and the page must get its acknowledgement now. The
+		// session stream reports the settled state when the run really stops.
+		void hosted.abort().catch(() => undefined);
+		return c.json({ ok: true }, 202);
 	} catch (error) {
 		return c.json({ error: errorMessage(error) }, 404);
 	}
@@ -298,14 +336,13 @@ app.get("/api/v1/sessions/:id/tools", async (c) => {
 	}
 });
 
-app.post("/api/v1/sessions/:id/tools", async (c) => {
-	const parsed = setToolsRequestSchema.safeParse(await c.req.json());
+app.post("/api/v1/sessions/:id/full-access", async (c) => {
+	const parsed = fullAccessRequestSchema.safeParse(await c.req.json());
 	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
 	try {
-		await host.setTools(c.req.param("id"), parsed.data.names);
-		return c.json({ ok: true });
+		return c.json(await host.setFullAccess(c.req.param("id"), parsed.data.enabled));
 	} catch (error) {
-		return c.json({ error: errorMessage(error) }, 400);
+		return c.json({ error: errorMessage(error) }, 404);
 	}
 });
 
@@ -405,6 +442,8 @@ app.get("/api/v1/events", (c) =>
 				.catch(() => stop());
 		};
 		const unsubscribe = host.subscribe(write);
+		// A page that reconnects after sleep is the most likely moment a plan came due.
+		scheduler.tick();
 		write({ kind: "sessions_changed" });
 		const heartbeat = setInterval(() => {
 			void stream.writeSSE({ event: "ping", data: "" }).catch(() => stop());
@@ -416,6 +455,75 @@ app.get("/api/v1/events", (c) =>
 	}),
 );
 
+// Automations ----------------------------------------------------------------
+
+app.get("/api/v1/automations", (c) =>
+	c.json({ automations: automations.list(), scheduler: scheduler.status() }),
+);
+
+app.post("/api/v1/automations", async (c) => {
+	const parsed = automationInputSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		const created = automations.create(parsed.data);
+		return c.json(created, 201);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.patch("/api/v1/automations/:id", async (c) => {
+	const parsed = automationPatchSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		return c.json(automations.update(c.req.param("id"), parsed.data));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.delete("/api/v1/automations/:id", (c) => {
+	try {
+		automations.remove(c.req.param("id"));
+		return c.json({ ok: true });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
+	}
+});
+
+app.get("/api/v1/automations/:id/runs", (c) => {
+	const before = Number(c.req.query("before"));
+	const limit = Number(c.req.query("limit") ?? 20);
+	return c.json({
+		runs: automations.runs(
+			c.req.param("id"),
+			Number.isFinite(limit) ? Math.min(Math.max(limit, 1), 100) : 20,
+			Number.isFinite(before) && before > 0 ? before : undefined,
+		),
+	});
+});
+
+// A manual run answers immediately; progress arrives on the global stream.
+app.post("/api/v1/automations/:id/run", async (c) => {
+	try {
+		await automations.runNow(c.req.param("id"));
+		return c.json({ ok: true }, 202);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/automations/:id/stop", (c) => {
+	automationRunner.stop(c.req.param("id"));
+	return c.json({ ok: true }, 202);
+});
+
+app.post("/api/v1/automations/preview", async (c) => {
+	const parsed = schedulePreviewRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	return c.json(automations.preview(parsed.data.schedule));
+});
+
 // Backward-compatible "current session" aliases ------------------------------
 
 app.get("/api/v1/session", async (c) => c.json((await currentSession()).snapshot()));
@@ -426,6 +534,7 @@ app.post("/api/v1/session/prompt", async (c) => {
 	const parsed = promptRequestSchema.safeParse(await c.req.json());
 	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
 	const hosted = await currentSession();
+	hosted.setBrowserContext(parseBrowserContextPayload(parsed.data.browserContext));
 	void hosted.prompt(parsed.data.text, parsed.data.streamingBehavior).catch((error: unknown) => {
 		hosted.broadcast({ kind: "error", message: errorMessage(error) });
 	});
@@ -452,6 +561,24 @@ app.patch("/api/v1/model-settings/providers/:providerId", async (c) => {
 	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
 	try {
 		return c.json(await host.updateModelProvider(c.req.param("providerId"), parsed.data));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/model-settings/providers", async (c) => {
+	const parsed = createProviderRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		return c.json(await host.createModelProvider(parsed.data));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.delete("/api/v1/model-settings/providers/:providerId", async (c) => {
+	try {
+		return c.json(await host.deleteModelProvider(c.req.param("providerId")));
 	} catch (error) {
 		return c.json({ error: errorMessage(error) }, 400);
 	}
@@ -544,6 +671,7 @@ const httpServer = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, (inf
 });
 
 async function shutdown(): Promise<void> {
+	scheduler.stop();
 	try {
 		await host.dispose();
 	} catch {

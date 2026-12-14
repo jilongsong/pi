@@ -20,7 +20,7 @@ import type {
 	UiRetry,
 	UiTool,
 } from "../contract/events.ts";
-import { isAllowedProvider } from "./lib/provider-allowlist.ts";
+import { allowedProviderIds } from "./lib/provider-allowlist.ts";
 
 const MAX_TOOL_OUTPUT = 12_000;
 const MAX_TOOL_ROWS = 500;
@@ -55,9 +55,13 @@ type State = {
 	persisted: boolean;
 	projectTrusted: boolean;
 	trustRequired: boolean;
+	/** True when this workspace skips every tool approval. */
+	fullAccess: boolean;
 	/** Connection state of the session stream; the UI keeps the last snapshot on error. */
 	connection: "connecting" | "open" | "closed";
 	error: string | null;
+	/** Bumped by the global stream whenever an automation or its runs changed. */
+	automationVersion: number;
 	/** Composer text. Lives here so the empty state can prefill it. */
 	draft: string;
 	/** While streaming, whether the next send steers the run or waits for it. */
@@ -74,6 +78,7 @@ type State = {
 	setSessions(sessions: SessionSummary[]): void;
 	setCurrentId(id: string): void;
 	setCurrentModel(model: ModelSummary): void;
+	bumpAutomations(): void;
 };
 
 function withDelta(message: UiMessage, event: Extract<UiEvent, { kind: "delta" }>): UiMessage {
@@ -117,8 +122,10 @@ export const useStore = create<State>((set, get) => ({
 	persisted: false,
 	projectTrusted: true,
 	trustRequired: false,
+	fullAccess: false,
 	connection: "connecting",
 	error: null,
+	automationVersion: 0,
 	draft: "",
 	steerMode: false,
 
@@ -160,6 +167,7 @@ export const useStore = create<State>((set, get) => ({
 			persisted: snapshot.persisted,
 			projectTrusted: snapshot.projectTrusted,
 			trustRequired: snapshot.trustRequired,
+			fullAccess: snapshot.fullAccess,
 		});
 	},
 
@@ -176,12 +184,14 @@ export const useStore = create<State>((set, get) => ({
 	},
 
 	setModels(response) {
-		// The page only surfaces the allowlisted providers; everything else in the
-		// kernel catalog stays out of the store so no view can render it.
+		// The page only surfaces allowlisted builtins and providers defined in
+		// models.json; everything else in the kernel catalog stays out of the store so
+		// no view can render it.
+		const allowed = allowedProviderIds(response.providers);
 		set({
-			models: response.models.filter((model) => isAllowedProvider(model.provider)),
-			providers: response.providers.filter((entry) => isAllowedProvider(entry.id)),
-			...(response.current && isAllowedProvider(response.current.provider)
+			models: response.models.filter((model) => allowed.has(model.provider)),
+			providers: response.providers.filter((entry) => allowed.has(entry.id)),
+			...(response.current && allowed.has(response.current.provider)
 				? { model: response.current.id, modelProvider: response.current.provider }
 				: {}),
 		});
@@ -200,6 +210,10 @@ export const useStore = create<State>((set, get) => ({
 
 	setCurrentModel(model) {
 		set({ model: model.id, modelProvider: model.provider });
+	},
+
+	bumpAutomations() {
+		set((state) => ({ automationVersion: state.automationVersion + 1 }));
 	},
 
 	apply(event, seq = 0) {
@@ -309,6 +323,9 @@ export const useStore = create<State>((set, get) => ({
 				return;
 			case "approval_resolved":
 				set((state) => ({ approvals: state.approvals.filter((approval) => approval.id !== event.id) }));
+				return;
+			case "full_access":
+				set({ fullAccess: event.enabled });
 				return;
 			case "error":
 				set({ error: event.message });

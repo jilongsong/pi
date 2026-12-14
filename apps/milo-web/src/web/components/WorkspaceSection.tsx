@@ -1,7 +1,6 @@
-// The workspace picker lives inside the right panel's session tab as a collapsible
-// section rather than a modal. It shows the current cwd, lets the user edit the
-// path inline, and offers one-click shortcuts to well-known folders. Collapsing
-// it keeps the session history uncluttered while the workspace stays one click away.
+// The workspace block at the sidebar's foot: the current directory as one quiet
+// row, expanding in place to a path editor and well-known folder shortcuts.
+// New sessions are created in this directory.
 import { Check, ChevronDown, FolderClosed, Loader2, Pencil } from "lucide-react";
 import { useEffect, useState } from "react";
 import { switchWorkspace } from "../api.ts";
@@ -18,7 +17,7 @@ const SHORTCUTS = [
 export function WorkspaceSection() {
 	const cwd = useStore((state) => state.cwd);
 	const load = useStore((state) => state.load);
-	const [collapsed, setCollapsed] = useState(false);
+	const [expanded, setExpanded] = useState(false);
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -49,35 +48,28 @@ export function WorkspaceSection() {
 	const current = baseName(cwd) || "未选择目录";
 
 	return (
-		<div className="shrink-0 px-1.5 pb-1.5">
+		<div className="shrink-0 px-0.5 pb-1">
 			<button
 				type="button"
-				onClick={() => setCollapsed((value) => !value)}
-				aria-expanded={!collapsed}
+				onClick={() => setExpanded((value) => !value)}
+				aria-expanded={expanded}
 				className={cn(
-					"flex w-full items-center gap-2 rounded-[9px] px-2.5 py-2 text-left transition-colors duration-200",
-					"hover:bg-white/60 dark:hover:bg-white/[0.06]",
+					"flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2 text-left",
+					"transition-colors duration-150 hover:bg-selected-hover",
 				)}
 			>
-				<span className="grid size-6 shrink-0 place-items-center rounded-[7px] bg-white/70 text-muted-foreground dark:bg-white/[0.06]">
-					<FolderClosed className="size-3.5" />
-				</span>
-				<span className="min-w-0 flex-1">
-					<span className="block truncate text-[12px] font-medium leading-4 text-foreground">{current}</span>
-					<span className="block truncate font-mono text-[10px] leading-4 text-muted-foreground/70" title={cwd}>
-						{cwd || "未选择目录"}
-					</span>
-				</span>
+				<FolderClosed className="size-4 shrink-0 text-muted-foreground" />
+				<span className="min-w-0 flex-1 truncate text-[12.5px] leading-5 text-foreground/80">{current}</span>
 				<ChevronDown
 					className={cn(
-						"size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-apple",
-						collapsed ? "-rotate-90" : "rotate-0",
+						"size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-200 ease-spring",
+						expanded ? "rotate-180" : "rotate-0",
 					)}
 				/>
 			</button>
 
-			{collapsed ? null : (
-				<div className="animate-panel-in mt-1 rounded-[12px] border border-border/70 bg-secondary/25 p-2.5">
+			{expanded ? (
+				<div className="animate-panel-in mt-1 rounded-[10px] bg-black/[0.035] p-2 dark:bg-white/[0.05]">
 					{editing ? (
 						<div className="space-y-2">
 							<input
@@ -89,13 +81,13 @@ export function WorkspaceSection() {
 								}}
 								placeholder="输入目录的完整路径"
 								autoFocus
-								className="h-8 w-full rounded-lg border border-border/80 bg-background px-2.5 font-mono text-[11.5px] outline-none focus:shadow-[0_0_0_3px_rgba(0,113,227,0.12)]"
+								className="h-8 w-full rounded-lg border border-border/80 bg-white px-2.5 font-mono text-[11.5px] outline-none focus:shadow-[0_0_0_3px_rgba(0,113,227,0.14)] dark:bg-white/[0.08]"
 							/>
 							<div className="flex items-center justify-end gap-1.5">
 								<button
 									type="button"
 									onClick={() => setEditing(false)}
-									className="h-7 rounded-lg px-2.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+									className="h-7 rounded-lg px-2.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
 								>
 									取消
 								</button>
@@ -111,10 +103,8 @@ export function WorkspaceSection() {
 							</div>
 						</div>
 					) : (
-						<div className="flex items-center justify-between gap-2">
-							<span className="text-[10.5px] leading-4 text-muted-foreground/70">
-								新会话在此目录下创建
-							</span>
+						<div className="flex items-center justify-between gap-2 px-0.5">
+							<span className="text-[10.5px] leading-4 text-muted-foreground/70">新会话在此目录下创建</span>
 							<button
 								type="button"
 								onClick={() => {
@@ -122,7 +112,7 @@ export function WorkspaceSection() {
 									setEditing(true);
 								}}
 								title="编辑路径"
-								className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+								className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]"
 							>
 								<Pencil className="size-3.5" />
 							</button>
@@ -130,7 +120,7 @@ export function WorkspaceSection() {
 					)}
 
 					{error ? (
-						<div className="mt-2 rounded-lg border border-destructive/20 bg-destructive/[0.04] px-2.5 py-1.5 text-[10.5px] leading-4 text-destructive">
+						<div className="mt-2 rounded-lg border border-destructive/20 bg-destructive/[0.05] px-2.5 py-1.5 text-[10.5px] leading-4 text-destructive">
 							{error}
 						</div>
 					) : null}
@@ -145,26 +135,21 @@ export function WorkspaceSection() {
 									disabled={busy || active}
 									onClick={() => void apply(item.path)}
 									className={cn(
-										"flex items-center gap-2 rounded-[9px] px-2 py-1.5 text-left transition-colors",
+										"flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
 										active
-											? "bg-primary/[0.06] text-foreground"
-											: "text-muted-foreground hover:bg-white/60 hover:text-foreground dark:hover:bg-white/[0.06]",
+											? "bg-accent text-foreground"
+											: "text-muted-foreground hover:bg-black/[0.05] hover:text-foreground dark:hover:bg-white/[0.08]",
 									)}
 								>
 									<FolderClosed className="size-3.5 shrink-0" />
-									<span className="min-w-0 flex-1">
-										<span className="block truncate text-[11.5px] font-medium leading-4">{item.label}</span>
-										<span className="block truncate font-mono text-[9.5px] leading-4 text-muted-foreground/60">
-											{item.path}
-										</span>
-									</span>
+									<span className="min-w-0 flex-1 truncate text-[11.5px] font-medium leading-4">{item.label}</span>
 									{active ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
 								</button>
 							);
 						})}
 					</div>
 				</div>
-			)}
+			) : null}
 		</div>
 	);
 }

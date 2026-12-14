@@ -1,5 +1,15 @@
 import type {
+	Automation,
+	AutomationInput,
+	AutomationPatch,
+	AutomationRun,
+	AutomationsResponse,
+	Schedule,
+	SchedulePreviewResponse,
+} from "../contract/automations.ts";
+import type {
 	ApprovalDecision,
+	CreateProviderRequest,
 	ModelEdit,
 	ModelProviderPatch,
 	ModelsResponse,
@@ -9,7 +19,6 @@ import type {
 	RemoteModel,
 	SessionSnapshot,
 	SessionsResponse,
-	ToolInfo,
 	TreeResponse,
 } from "../contract/api.ts";
 
@@ -26,6 +35,50 @@ function post(path: string, body?: unknown): Promise<Response> {
 			? {}
 			: { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
 	});
+}
+
+/** Automation requests all use the same small JSON helpers as the session routes. */
+function automationPath(id: string, suffix = ""): string {
+	return `/api/v1/automations/${encodeURIComponent(id)}${suffix}`;
+}
+
+export async function fetchAutomations(): Promise<AutomationsResponse> {
+	return (await request("/api/v1/automations")).json() as Promise<AutomationsResponse>;
+}
+
+export async function createAutomation(input: AutomationInput): Promise<Automation> {
+	return (await post("/api/v1/automations", input)).json() as Promise<Automation>;
+}
+
+export async function updateAutomation(id: string, patch: AutomationPatch): Promise<Automation> {
+	return (await request(automationPath(id), {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(patch),
+	})).json() as Promise<Automation>;
+}
+
+export async function deleteAutomation(id: string): Promise<void> {
+	await request(automationPath(id), { method: "DELETE" });
+}
+
+export async function runAutomationNow(id: string): Promise<void> {
+	await post(automationPath(id, "/run"));
+}
+
+export async function stopAutomation(id: string): Promise<void> {
+	await post(automationPath(id, "/stop"));
+}
+
+export async function fetchAutomationRuns(id: string, before?: number): Promise<AutomationRun[]> {
+	const query = before === undefined ? "" : `?before=${before}`;
+	const response = await request(automationPath(id, `/runs${query}`));
+	const body = (await response.json()) as { runs: AutomationRun[] };
+	return body.runs;
+}
+
+export async function previewSchedule(schedule: Schedule): Promise<SchedulePreviewResponse> {
+	return (await post("/api/v1/automations/preview", { schedule })).json() as Promise<SchedulePreviewResponse>;
 }
 
 function sessionPath(id: string, suffix = ""): string {
@@ -61,8 +114,13 @@ export async function sendPrompt(
 	id: string,
 	text: string,
 	streamingBehavior?: "steer" | "followUp",
+	browserContext?: unknown,
 ): Promise<void> {
-	await post(sessionPath(id, "/prompt"), { text, streamingBehavior });
+	await post(sessionPath(id, "/prompt"), {
+		text,
+		streamingBehavior,
+		...(browserContext === undefined ? {} : { browserContext }),
+	});
 }
 
 export async function abortTurn(id: string): Promise<void> {
@@ -148,17 +206,13 @@ export async function fetchTree(id: string): Promise<TreeResponse> {
 	return (await request(sessionPath(id, "/tree"))).json() as Promise<TreeResponse>;
 }
 
-export async function fetchTools(id: string): Promise<ToolInfo[]> {
-	const body = (await (await request(sessionPath(id, "/tools"))).json()) as { tools: ToolInfo[] };
-	return body.tools;
-}
-
-export async function setTools(id: string, names: string[]): Promise<void> {
-	await post(sessionPath(id, "/tools"), { names });
-}
-
 export async function setTrust(id: string, trusted: boolean): Promise<SessionSnapshot> {
 	return (await post(sessionPath(id, "/trust"), { trusted })).json() as Promise<SessionSnapshot>;
+}
+
+/** Skip every tool approval for the session's workspace, or restore asking. */
+export async function setFullAccess(id: string, enabled: boolean): Promise<SessionSnapshot> {
+	return (await post(sessionPath(id, "/full-access"), { enabled })).json() as Promise<SessionSnapshot>;
 }
 
 export async function decideApproval(
@@ -191,6 +245,22 @@ export async function updateModelProvider(
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(patch),
+	});
+	return (await response.json()) as ModelSettingsResponse;
+}
+
+/** Create a provider in models.json; api and baseUrl are required by the kernel's composer. */
+export async function createModelProvider(
+	request: CreateProviderRequest,
+): Promise<ModelSettingsResponse> {
+	const response = await post("/api/v1/model-settings/providers", request);
+	return (await response.json()) as ModelSettingsResponse;
+}
+
+/** Delete the provider's models.json entry; builtin providers lose only their overrides. */
+export async function deleteModelProvider(provider: string): Promise<ModelSettingsResponse> {
+	const response = await request(`/api/v1/model-settings/providers/${encodeURIComponent(provider)}`, {
+		method: "DELETE",
 	});
 	return (await response.json()) as ModelSettingsResponse;
 }
