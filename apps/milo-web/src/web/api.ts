@@ -8,6 +8,14 @@ import type {
 	SchedulePreviewResponse,
 } from "../contract/automations.ts";
 import type {
+	McpLoginResponse,
+	McpLoginResult,
+	McpProbeResponse,
+	McpServerInput,
+	McpServerPatch,
+	McpSettingsResponse,
+} from "../contract/mcp.ts";
+import type {
 	AddProjectRequest,
 	ApprovalDecision,
 	CreateProviderRequest,
@@ -339,4 +347,55 @@ export async function saveProviderApiKey(
 		{ apiKey },
 	);
 	return (await response.json()) as ModelsResponse;
+}
+
+/** MCP servers live in files; every mutation answers with the re-read settings. */
+function mcpPath(name?: string): string {
+	return name === undefined ? "/api/v1/mcp" : `/api/v1/mcp/servers/${encodeURIComponent(name)}`;
+}
+
+export async function fetchMcpSettings(): Promise<McpSettingsResponse> {
+	return (await request(mcpPath())).json() as Promise<McpSettingsResponse>;
+}
+
+export async function addMcpServer(input: McpServerInput): Promise<McpSettingsResponse> {
+	return (await post(mcpPath(), input)).json() as Promise<McpSettingsResponse>;
+}
+
+export async function updateMcpServer(name: string, patch: McpServerPatch): Promise<McpSettingsResponse> {
+	return (await request(mcpPath(name), {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(patch),
+	})).json() as Promise<McpSettingsResponse>;
+}
+
+export async function removeMcpServer(name: string): Promise<McpSettingsResponse> {
+	return (await request(mcpPath(name), { method: "DELETE" })).json() as Promise<McpSettingsResponse>;
+}
+
+/** Connects once with the server's real transport; slow servers answer slowly. */
+export async function testMcpServer(name: string): Promise<McpProbeResponse> {
+	return (await post(`${mcpPath(name)}/test`)).json() as Promise<McpProbeResponse>;
+}
+
+export async function startMcpLogin(name: string): Promise<McpLoginResponse> {
+	return (await post(`${mcpPath(name)}/login`)).json() as Promise<McpLoginResponse>;
+}
+
+export async function fetchMcpLogin(id: string): Promise<McpLoginResult> {
+	return (await request(`/api/v1/mcp/logins/${encodeURIComponent(id)}`)).json() as Promise<McpLoginResult>;
+}
+
+export async function submitMcpRedirect(id: string, url: string): Promise<void> {
+	await post(`/api/v1/mcp/logins/${encodeURIComponent(id)}/redirect`, { url });
+}
+
+export async function cancelMcpLogin(id: string): Promise<void> {
+	await request(`/api/v1/mcp/logins/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Applies changed `mcp.json` files to the sessions that are not mid-run. */
+export async function reloadSessions(): Promise<{ reloaded: number; busy: string[] }> {
+	return (await post("/api/v1/mcp/reload")).json() as Promise<{ reloaded: number; busy: string[] }>;
 }

@@ -69,14 +69,21 @@ type State = {
 	/** Connection state of the session stream; the UI keeps the last snapshot on error. */
 	connection: "connecting" | "open" | "closed";
 	error: string | null;
+	/**
+	 * Transient messages extensions reported through `ctx.ui.notify` (an MCP server
+	 * that failed to connect, a sign-in that expired). Not part of the transcript.
+	 */
+	notices: Notice[];
 	/** Bumped by the global stream whenever an automation or its runs changed. */
 	automationVersion: number;
+	/** Bumped when an MCP server changed, including a sign-in that finished in the background. */
+	mcpVersion: number;
 	/**
 	 * What the island shows. It lives here rather than in `Workspace` because the
-	 * rail and the session bar can both leave the automations view, and a local
-	 * state would leave the page stuck on it.
+	 * rail and the session bar can both leave these views, and a local state would
+	 * leave the page stuck on one.
 	 */
-	view: "thread" | "automations";
+	view: "thread" | "automations" | "library";
 	/** Composer text. Lives here so the empty state can prefill it. */
 	draft: string;
 	/** While streaming, whether the next send steers the run or waits for it. */
@@ -88,6 +95,8 @@ type State = {
 	loadCurrent(snapshot: SessionSnapshot): void;
 	apply(event: UiEvent, seq?: number): void;
 	setError(message: string | null): void;
+	pushNotice(notice: Omit<Notice, "id">): void;
+	dismissNotice(id: number): void;
 	setConnection(state: State["connection"]): void;
 	setModels(response: ModelsResponse): void;
 	setSessions(sessions: SessionSummary[]): void;
@@ -96,7 +105,13 @@ type State = {
 	setView(view: State["view"]): void;
 	setCurrentModel(model: ModelSummary): void;
 	bumpAutomations(): void;
+	bumpMcp(): void;
 };
+
+/** A notice an extension asked the page to show; `id` keeps React keys and dismissal unique. */
+export type Notice = { id: number; level: "info" | "warning" | "error"; message: string };
+
+let noticeId = 0;
 
 function withDelta(message: UiMessage, event: Extract<UiEvent, { kind: "delta" }>): UiMessage {
 	const blocks = [...message.blocks];
@@ -145,7 +160,9 @@ export const useStore = create<State>((set, get) => ({
 	fullAccess: false,
 	connection: "connecting",
 	error: null,
+	notices: [],
 	automationVersion: 0,
+	mcpVersion: 0,
 	view: "thread",
 	draft: "",
 	steerMode: false,
@@ -200,6 +217,15 @@ export const useStore = create<State>((set, get) => ({
 		set({ error: message });
 	},
 
+	pushNotice(notice) {
+		// Three is what fits above the composer without pushing it around.
+		set((state) => ({ notices: [...state.notices, { ...notice, id: noticeId++ }].slice(-3) }));
+	},
+
+	dismissNotice(id) {
+		set((state) => ({ notices: state.notices.filter((notice) => notice.id !== id) }));
+	},
+
 	setConnection(state) {
 		set({ connection: state });
 	},
@@ -249,7 +275,18 @@ export const useStore = create<State>((set, get) => ({
 		set((state) => ({ automationVersion: state.automationVersion + 1 }));
 	},
 
+	bumpMcp() {
+		set((state) => ({ mcpVersion: state.mcpVersion + 1 }));
+	},
+
 	apply(event, seq = 0) {
+		// A notice is a message, not state: it carries no sequence of its own to be
+		// out of order with, and a reload often delivers it behind the snapshot that
+		// follows it. Dropping it would lose the only report of a failed server.
+		if (event.kind === "notice") {
+			get().pushNotice({ level: event.level, message: event.message });
+			return;
+		}
 		const current = get();
 		if (seq > 0 && seq <= current.seq) return;
 		if (seq > 0) set({ seq });

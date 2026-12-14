@@ -22,11 +22,15 @@ import type { HostedSession, SessionHost } from "./session-host.ts";
 import { formatInstant } from "./schedule.ts";
 import type { AutomationRunContext } from "./tools/automation.ts";
 
-/** Tools each access tier may call without asking. Read-only tools are always allowed. */
-const ACCESS_TOOLS: Record<AutomationAccess, readonly string[]> = {
-	readOnly: [],
-	workspace: ["write", "edit", "bash", "patch"],
-	fullAccess: [],
+/**
+ * Tools each access tier may call without asking. Read-only tools are always
+ * allowed; MCP tools are a separate switch because a server can write, so the
+ * read-only tier refuses them like any other mutating tool.
+ */
+const ACCESS_TIERS: Record<AutomationAccess, { tools: readonly string[]; allowMcp: boolean }> = {
+	readOnly: { tools: [], allowMcp: false },
+	workspace: { tools: ["write", "edit", "bash", "patch"], allowMcp: true },
+	fullAccess: { tools: [], allowMcp: true },
 };
 
 /** A report inferred from the final assistant message when the model skipped the tool. */
@@ -143,8 +147,9 @@ export class AutomationRunner {
 			timeZone: scheduleTimeZone(automation),
 			runNumber: history.length + 1,
 			recent: this.#store.readState(automation.id, 3),
-			allowedTools: [...ACCESS_TOOLS[automation.access], ...automation.extraTools],
+			allowedTools: [...ACCESS_TIERS[automation.access].tools, ...automation.extraTools],
 			fullAccess: automation.access === "fullAccess",
+			allowMcp: ACCESS_TIERS[automation.access].allowMcp,
 			onReport: (value) => {
 				report = value;
 			},

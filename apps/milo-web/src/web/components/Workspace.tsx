@@ -9,6 +9,7 @@ import { useSessionActions } from "../lib/useSessionActions.ts";
 import { useStore } from "../store.ts";
 import { AutomationsView } from "./AutomationsView.tsx";
 import { Composer } from "./Composer.tsx";
+import { LibraryView } from "./LibraryView.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { SessionBar } from "./SessionBar.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
@@ -60,6 +61,7 @@ export function Workspace() {
 				view={view}
 				onOpenSettings={() => setSettingsOpen(true)}
 				onOpenAutomations={() => setView("automations")}
+				onOpenLibrary={() => setView("library")}
 			/>
 
 			<main className="relative flex min-w-0 flex-1 overflow-hidden rounded-tl-[12px] bg-surface">
@@ -69,10 +71,13 @@ export function Workspace() {
 						onToggleRail={() => setRailOpen((value) => !value)}
 						onOpenSettings={() => setSettingsOpen(true)}
 						{...(view === "automations" ? { title: "自动化", onBack: () => setView("thread") } : {})}
+						{...(view === "library" ? { title: "能力库", onBack: () => setView("thread") } : {})}
 					/>
 					<TrustBanner />
 
-					{view === "automations" ? (
+					{view === "library" ? (
+						<LibraryView />
+					) : view === "automations" ? (
 						<AutomationsView
 							onOpenSession={(sessionId) => {
 								setView("thread");

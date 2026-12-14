@@ -31,6 +31,7 @@ export function App() {
 	const setProjects = useStore((state) => state.setProjects);
 	const setCurrentId = useStore((state) => state.setCurrentId);
 	const bumpAutomations = useStore((state) => state.bumpAutomations);
+	const bumpMcp = useStore((state) => state.bumpMcp);
 
 	const currentId = useRef<string | null>(null);
 	currentId.current = sessionId || null;
@@ -188,6 +189,10 @@ export function App() {
 			const payload = JSON.parse((event as MessageEvent<string>).data) as HostEvent;
 			if (payload.kind === "automation_changed") {
 				bumpAutomations();
+				return;
+			}
+			if (payload.kind === "mcp_changed") {
+				bumpMcp();
 				return;
 			}
 			if (payload.kind === "session_deleted" && payload.id === currentId.current) {

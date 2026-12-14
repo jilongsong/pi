@@ -1,13 +1,12 @@
 // The composer is the page's anchor: one glass slab in flow under the thread.
 // It grows to six lines, keeps IME input safe, and turns send into stop while
 // the session is running.
-import { BrowserContextBar } from "agent-browser/ui";
-import { AlertCircle, ArrowUp, ListPlus, Loader2, Square } from "lucide-react";
+import { AlertCircle, ArrowUp, Info, ListPlus, Loader2, Square, TriangleAlert, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { abortTurn, fetchSnapshot, sendPrompt } from "../api.ts";
 import { currentBrowserContext } from "../lib/browser-context.ts";
 import { cn } from "../lib/utils.ts";
-import { useStore } from "../store.ts";
+import { type Notice, useStore } from "../store.ts";
 import { AccessControl } from "./AccessControl.tsx";
 import { ApprovalBar } from "./ApprovalBar.tsx";
 import { ContextMeter } from "./ContextMeter.tsx";
@@ -31,6 +30,7 @@ export function Composer() {
 	const connection = useStore((state) => state.connection);
 	const error = useStore((state) => state.error);
 	const setError = useStore((state) => state.setError);
+	const notices = useStore((state) => state.notices);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const [composing, setComposing] = useState(false);
 	const [sending, setSending] = useState(false);
@@ -97,7 +97,6 @@ export function Composer() {
 	return (
 		<div className="group/composer relative shrink-0 pb-6 pt-3">
 			<div className="relative mx-auto w-full max-w-[1200px] px-6">
-				<BrowserContextBar />
 				<ApprovalBar />
 				<QueueBar />
 				{connection !== "open" ? (
@@ -112,6 +111,9 @@ export function Composer() {
 						<span className="break-words">{error}</span>
 					</div>
 				) : null}
+				{notices.map((notice) => (
+					<NoticeLine key={notice.id} notice={notice} />
+				))}
 
 				<div className="composer-shell rounded-[24px] px-3.5 pb-2 pt-2.5">
 					<textarea
@@ -188,6 +190,43 @@ export function Composer() {
 					</div>
 				</div>
 			</div>
+		</div>
+	);
+}
+
+/** How long a notice stays: long enough to read twice, short enough not to pile up. */
+const NOTICE_MS = 12_000;
+
+/**
+ * One line an extension asked the page to show. It dismisses itself; the close
+ * button is for when it matters and the user wants it gone now.
+ */
+function NoticeLine({ notice }: { notice: Notice }) {
+	const dismiss = useStore((state) => state.dismissNotice);
+	useEffect(() => {
+		const timer = window.setTimeout(() => dismiss(notice.id), NOTICE_MS);
+		return () => window.clearTimeout(timer);
+	}, [dismiss, notice.id]);
+
+	const Icon = notice.level === "error" ? AlertCircle : notice.level === "warning" ? TriangleAlert : Info;
+	return (
+		<div
+			className={cn(
+				"animate-rise mb-2 flex items-start gap-1.5 text-[12px] leading-5",
+				notice.level === "error" ? "text-destructive-text" : "text-muted-foreground",
+			)}
+			role="status"
+		>
+			<Icon className="mt-0.5 size-3.5 shrink-0" />
+			<span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{notice.message}</span>
+			<button
+				type="button"
+				aria-label="关闭提示"
+				onClick={() => dismiss(notice.id)}
+				className="grid size-4 shrink-0 place-items-center rounded-[4px] text-muted-foreground/60 transition-colors hover:bg-secondary hover:text-foreground"
+			>
+				<X className="size-3" />
+			</button>
 		</div>
 	);
 }

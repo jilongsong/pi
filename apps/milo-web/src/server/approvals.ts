@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, isMcpToolName } from "@earendil-works/pi-coding-agent";
 import type {
 	ExtensionAPI,
 	InlineExtension,
@@ -57,6 +57,11 @@ type UnattendedPolicy = {
 	readonly allowedTools: readonly string[];
 	/** True for the `fullAccess` access tier: nothing asks. */
 	readonly fullAccess: boolean;
+	/**
+	 * Whether this automation may call MCP tools. They are not in the read-only set
+	 * (a server can write), so reaching them takes a tier the user chose knowingly.
+	 */
+	readonly allowMcp: boolean;
 };
 
 type PendingApproval = {
@@ -180,6 +185,7 @@ export class ApprovalBroker {
 	#unattendedBlock(toolName: string): ToolCallEventResult | undefined {
 		if (!this.#unattended || this.#unattended.fullAccess) return undefined;
 		if (READ_ONLY_TOOLS.has(toolName) || this.#unattended.allowedTools.includes(toolName)) return undefined;
+		if (this.#unattended.allowMcp && isMcpToolName(toolName)) return undefined;
 		return {
 			block: true,
 			reason: `该自动化未获授权执行 ${toolName}。可在自动化设置里授权这个工具，或以「完全访问」重新运行。`,

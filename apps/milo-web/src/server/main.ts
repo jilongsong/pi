@@ -32,11 +32,17 @@ import {
 	automationPatchSchema,
 	schedulePreviewRequestSchema,
 } from "../contract/automations.ts";
+import {
+	mcpServerInputSchema,
+	mcpServerPatchSchema,
+	redirectUrlRequestSchema,
+} from "../contract/mcp.ts";
 import type { UiEvent } from "../contract/events.ts";
 import { AutomationRunner } from "./automation-runner.ts";
 import { AutomationService } from "./automation-service.ts";
 import { AutomationStore } from "./automation-store.ts";
 import { AutomationScheduler } from "./scheduler.ts";
+import { McpSettings } from "./mcp-settings.ts";
 import { SessionHost, type HostedSession } from "./session-host.ts";
 
 // The desktop shell launches this process with ELECTRON_RUN_AS_NODE=1. Keeping it
@@ -69,6 +75,11 @@ const automations = new AutomationService({
 	onChange: () => host.broadcastGlobal({ kind: "automation_changed", reason: "updated" }),
 });
 scheduler.start();
+
+// MCP servers are files (`~/.milo/agent/mcp.json`, `<project>/.milo/mcp.json`) that
+// a session reads when it starts, so the settings page edits the files and then
+// asks the idle sessions to reload.
+const mcp = new McpSettings({ host, onChange: () => host.broadcastGlobal({ kind: "mcp_changed" }) });
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -485,6 +496,77 @@ app.get("/api/v1/events", (c) =>
 		unsubscribe();
 	}),
 );
+
+// MCP ------------------------------------------------------------------------
+
+app.get("/api/v1/mcp", async (c) => {
+	try {
+		return c.json(await mcp.describe());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 500);
+	}
+});
+
+app.post("/api/v1/mcp/servers", async (c) => {
+	const parsed = mcpServerInputSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		mcp.add(parsed.data);
+		return c.json(await mcp.describe(), 201);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.patch("/api/v1/mcp/servers/:name", async (c) => {
+	const parsed = mcpServerPatchSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	try {
+		await mcp.update(c.req.param("name"), parsed.data);
+		return c.json(await mcp.describe());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.delete("/api/v1/mcp/servers/:name", async (c) => {
+	try {
+		mcp.remove(c.req.param("name"));
+		return c.json(await mcp.describe());
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+// A probe talks to the server itself; a slow or missing one must not hold the page.
+app.post("/api/v1/mcp/servers/:name/test", async (c) => {
+	try {
+		return c.json(await mcp.probe(c.req.param("name")));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.post("/api/v1/mcp/servers/:name/login", (c) => {
+	try {
+		return c.json(mcp.startLogin(c.req.param("name")), 202);
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+app.get("/api/v1/mcp/logins/:id", (c) => c.json(mcp.loginResult(c.req.param("id"))));
+
+app.post("/api/v1/mcp/logins/:id/redirect", async (c) => {
+	const parsed = redirectUrlRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+	if (!parsed.success) return c.json({ error: parsed.error.message }, 400);
+	return c.json({ accepted: mcp.submitRedirect(c.req.param("id"), parsed.data.url) });
+});
+
+app.delete("/api/v1/mcp/logins/:id", (c) => c.json({ cancelled: mcp.cancelLogin(c.req.param("id")) }));
+
+// Applies a changed `mcp.json` to the sessions that are not mid-run.
+app.post("/api/v1/mcp/reload", async (c) => c.json(await host.reloadSessions()));
 
 // Automations ----------------------------------------------------------------
 

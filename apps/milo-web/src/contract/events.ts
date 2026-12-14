@@ -174,6 +174,16 @@ export const uiEventSchema = z.discriminatedUnion("kind", [
 		reason: z.enum(["switch", "create", "rename", "edit", "delete", "fork", "navigate", "compact", "trust"]),
 	}),
 	z.object({ kind: z.literal("error"), message: z.string() }),
+	/**
+	 * An extension told the user something (an MCP server failed to connect, a
+	 * command needs a sign-in). The page shows it as a transient notice: it is not
+	 * part of the transcript.
+	 */
+	z.object({
+		kind: z.literal("notice"),
+		level: z.enum(["info", "warning", "error"]),
+		message: z.string(),
+	}),
 ]);
 export type UiEvent = z.infer<typeof uiEventSchema>;
 

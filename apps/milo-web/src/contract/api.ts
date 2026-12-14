@@ -405,5 +405,7 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("automation_changed"),
 		reason: z.enum(["created", "updated", "deleted", "run", "scheduler"]),
 	}),
+	/** An MCP server was added, changed, removed, or signed in: refetch the settings page. */
+	z.object({ kind: z.literal("mcp_changed") }),
 ]);
 export type HostEvent = z.infer<typeof hostEventSchema>;

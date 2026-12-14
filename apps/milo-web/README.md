@@ -86,6 +86,9 @@ new SessionHost({
   `mcp.json` 顶层设置 `"autoEnableCodemode": false`，或给服务器设置
   `"exposure": "deferred"`；`autoEnableCodemode` 是内核官方字段，默认 `true`，
   项目级值覆盖用户级值。
+- 侧栏「能力库」的 MCP 标签页直接编辑这两份 `mcp.json`：增删服务器、测试连接
+  （真连一次、列出工具）、OAuth 登录、调暴露方式，保存后自动把改动应用到没有在
+  运行的会话。详见 [docs/mcp.md](docs/mcp.md)。
 
 内置浏览器只在桌面端出现（`WebContentsView`）。没有额外的 AI 授权开关：bridge
 带一次性 token，浏览器工具只受工具审批控制。面板折叠只把原生视图收敛成 0 尺寸，
@@ -124,7 +127,7 @@ src/
     lib/browser-context.ts # 随 prompt 发送的标签元信息（面板打开时）
     components/
       Workspace.tsx       # 页面骨架：左侧会话栏 + 白色内容岛（岛内是对话列 + 通高功能区）
-      Sidebar.tsx         # 会话栏：新建任务、按项目分组的会话、搜索、系统设置（可收起）
+      Sidebar.tsx         # 会话栏：新建任务、自动化、能力库、按项目分组的会话、搜索、系统设置（可收起）
       SessionBar.tsx      # 工具栏：新建会话、侧栏开关、标题与操作、浏览器开关、功能区开关
       SidePanel.tsx       # 右侧功能区：通高空白面板，左缘拖拽调宽（双击复位），可收起；浏览器打开时让位
       ProjectGroup.tsx    # 侧栏的一个项目分组：折叠、计数、运行标记、组内新建
@@ -135,11 +138,13 @@ src/
       UserBubble.tsx      # 用户消息 + 编辑重发 / 复制 / 查看分支 / 分叉 / 从上下文排除
       AssistantTurn.tsx   # Markdown、思考（流式时微光）、流式光标、工具组、错误、重生成 / 分支 / 复制
       ToolRun.tsx         # 工具日志：一步一行、实时输出、diff
-      Composer.tsx        # 输入条 + 底部功能区（模型/上下文/排队/停止/发送）、浏览器上下文条、审批卡、队列与重试
+      Composer.tsx        # 输入条 + 底部功能区（模型/上下文/排队/停止/发送）、审批卡、队列与重试
       ContextMeter.tsx    # 功能区里的上下文用量：当前值、累计用量、估算口径
       AccessControl.tsx   # 功能区的审批模式：需审批 / 完全访问（按工作区持久化）
       ModelPicker.tsx     # 模型下拉、上下文上限、思考等级
-      SettingsDialog.tsx  # 系统设置弹窗：主题与模型页面外壳
+      LibraryView.tsx     # 能力库：标签页容器，目前是 MCP 服务器
+      McpSettings.tsx     # MCP 页：服务器列表、连接测试、登录、行内编辑器
+      SettingsDialog.tsx  # 系统设置弹窗：主题/模型/工作空间页面外壳
       ModelSettings.tsx   # 模型管理器：provider 设置、模型限制、拉取与导入
       TreeDialog.tsx      # 会话分支树：切换分支、可选的离开分支摘要
       TrustBanner.tsx     # 项目信任提示

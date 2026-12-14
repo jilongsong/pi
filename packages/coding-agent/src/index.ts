@@ -222,7 +222,12 @@ export {
 } from "./core/extensions/index.ts";
 // Footer data provider (git branch + extension statuses - data not otherwise available to extensions)
 export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.ts";
+export { isMcpToolName } from "./core/mcp-servers.ts";
 export type { RegisteredMcpServer } from "./core/mcp-servers.ts";
+export {
+	createHeadlessUIContext,
+	headlessUIContext,
+} from "./core/extensions/headless-ui.ts";
 export { convertToLlm } from "./core/messages.ts";
 export { ModelRegistry } from "./core/model-registry.ts";
 export {
@@ -416,7 +421,25 @@ export {
 export { type CodemodeExtensionOptions, createCodemodeExtension } from "./extensions/codemode/index.ts";
 export type { CodemodeStoreEntryData, CodemodeToolDetails } from "./extensions/codemode/tool.ts";
 export type { LoadedMcpConfig, McpExposure, McpServerConfig, McpServerEntry } from "./extensions/mcp/config.ts";
+export {
+	addMcpServerConfig,
+	loadMcpConfig,
+	removeMcpServerConfig,
+	updateMcpServerConfig,
+} from "./extensions/mcp/config.ts";
+export {
+	type SignInMcpServerOptions,
+	signInMcpServerStandalone,
+	usesMcpOAuth,
+} from "./extensions/mcp/login.ts";
 export { createMcpExtension, type McpExtensionOptions, type McpTransportFactory } from "./extensions/mcp/index.ts";
+export {
+	type McpProbeOptions,
+	type McpProbeResult,
+	type McpProbeTool,
+	probeMcpServer,
+} from "./extensions/mcp/probe.ts";
+export { McpOAuthCredentialStore, McpServerConnection } from "./extensions/mcp/runtime.ts";
 export { createToolSearchExtension } from "./extensions/tool-search/index.ts";
 // Main entry point
 export { type MainOptions, main } from "./main.ts";

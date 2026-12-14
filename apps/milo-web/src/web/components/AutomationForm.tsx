@@ -58,8 +58,16 @@ const TIME_ZONES = [
 ];
 
 const ACCESS_OPTIONS: ReadonlyArray<{ value: AutomationAccess; label: string; detail: string }> = [
-	{ value: "readOnly", label: "只读", detail: "读取文件、上网查资料。写入或执行会被直接拒绝，并把原因写进运行记录。" },
-	{ value: "workspace", label: "读写", detail: "可以修改工作区文件并运行命令。无人确认，危险命令仍会被拒绝。" },
+	{
+		value: "readOnly",
+		label: "只读",
+		detail: "读取文件、上网查资料。写入、执行、MCP 工具都会被直接拒绝，并把原因写进运行记录。",
+	},
+	{
+		value: "workspace",
+		label: "读写",
+		detail: "可以修改工作区文件、运行命令、调用已配置的 MCP 工具。无人确认，危险命令仍会被拒绝。",
+	},
 	{ value: "fullAccess", label: "完全访问", detail: "跳过所有审批。只在这个任务你完全信任时使用。" },
 ];
 

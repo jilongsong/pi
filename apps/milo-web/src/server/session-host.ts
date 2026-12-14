@@ -17,6 +17,7 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
 	createAgentSessionServices,
+	createHeadlessUIContext,
 	getAgentDir,
 	ModelRuntime,
 	ProjectTrustStore,
@@ -80,7 +81,9 @@ export type HostEvent =
 	| { kind: "sessions_changed" }
 	| { kind: "session_status"; id: string; running: boolean }
 	| { kind: "session_deleted"; id: string }
-	| { kind: "automation_changed"; reason: "created" | "updated" | "deleted" | "run" | "scheduler" };
+	| { kind: "automation_changed"; reason: "created" | "updated" | "deleted" | "run" | "scheduler" }
+	/** MCP servers changed on disk: the settings page and other tabs refetch. */
+	| { kind: "mcp_changed" };
 
 type Subscriber = (event: UiEvent, seq: number) => void;
 
@@ -327,6 +330,12 @@ export class HostedSession {
 
 	async initialize(): Promise<void> {
 		await this.#session.bindExtensions({
+			// Extensions report through `ctx.ui.notify`; without a UI context those
+			// messages (a failed MCP server, a command that needs a sign-in) vanished.
+			// Everything else stays a no-op: this page has no dialogs to answer them.
+			uiContext: createHeadlessUIContext({
+				notify: (message, level) => this.broadcast({ kind: "notice", level: level ?? "info", message }),
+			}),
 			abortHandler: () => {
 				void this.#session.abort();
 			},
@@ -725,6 +734,15 @@ export class SessionHost {
 		return this.#projects.lastSessionId;
 	}
 
+	/**
+	 * The workspace the page is looking at: the open session's cwd, else the
+	 * default. Settings that are per project (MCP, trust) resolve against this.
+	 */
+	get activeCwd(): string {
+		const hosted = this.#currentId ? this.#sessions.get(this.#currentId) : undefined;
+		return hosted && !hosted.disposed ? hosted.cwd : this.cwd;
+	}
+
 	get currentId(): string | null {
 		return this.#currentId;
 	}
@@ -1120,6 +1138,32 @@ export class SessionHost {
 		return snapshot;
 	}
 
+	/**
+	 * Apply a configuration change to the sessions that are not mid-run. A running
+	 * session is reported instead of interrupted: its output is the user's, not
+	 * ours to stop for a settings change.
+	 */
+	async reloadSessions(): Promise<{ reloaded: number; busy: string[] }> {
+		let reloaded = 0;
+		const busy: string[] = [];
+		for (const hosted of this.#sessions.values()) {
+			if (hosted.disposed) continue;
+			if (hosted.isStreaming) {
+				busy.push(hosted.id);
+				continue;
+			}
+			try {
+				await hosted.session.reload();
+				hosted.reloadFromSession("trust");
+				reloaded += 1;
+			} catch {
+				busy.push(hosted.id);
+			}
+		}
+		if (reloaded > 0) this.broadcastGlobal({ kind: "sessions_changed" });
+		return { reloaded, busy };
+	}
+
 	async setTrust(id: string, trusted: boolean): Promise<SessionSnapshot> {
 		const hosted = await this.ensure(id);
 		await this.#requireIdle(hosted);
@@ -1445,7 +1489,13 @@ export class SessionHost {
 			},
 			manager.getCwd(),
 			undefined,
-			runContext ? { allowedTools: runContext.allowedTools, fullAccess: runContext.fullAccess } : null,
+			runContext
+				? {
+						allowedTools: runContext.allowedTools,
+						fullAccess: runContext.fullAccess,
+						allowMcp: runContext.allowMcp,
+					}
+				: null,
 		);
 		const browserContext = new BrowserContextStore();
 		const runtime = await createAgentSessionRuntime(this.#factory(broker, browserContext, runContext), {

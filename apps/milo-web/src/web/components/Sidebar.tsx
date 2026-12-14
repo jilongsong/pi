@@ -69,11 +69,13 @@ export function Sidebar({
 	view,
 	onOpenSettings,
 	onOpenAutomations,
+	onOpenLibrary,
 }: {
 	open: boolean;
-	view: "thread" | "automations";
+	view: "thread" | "automations" | "library";
 	onOpenSettings: () => void;
 	onOpenAutomations: () => void;
+	onOpenLibrary: () => void;
 }) {
 	const sessions = useStore((state) => state.sessions);
 	const projects = useStore((state) => state.projects);
@@ -189,7 +191,12 @@ export function Sidebar({
 						active={view === "automations"}
 						onClick={onOpenAutomations}
 					/>
-					<MenuRow icon={LibraryBig} label="能力库" hint="即将支持" />
+					<MenuRow
+						icon={LibraryBig}
+						label="能力库"
+						active={view === "library"}
+						onClick={onOpenLibrary}
+					/>
 				</div>
 
 				<nav className="mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-2">

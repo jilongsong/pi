@@ -16,6 +16,7 @@
 - Codemode scripts that write a tool's name in another case or punctuation (`tools.Bash`, `tools.MCP__Docs__search`) call the one tool it names, and wait for its MCP server like the exact name, instead of failing with "Did you mean"
 - `/model` and `/llama` label llama.cpp models `preset`, `models-dir`, or `hf cache`, and list loaded models first, then presets and `--models-dir` models, other downloads, the downloads a preset loads (`same repo as <preset>`), and its draft models (`draft for <preset>`). Before, `/model` listed the router's order and `/llama` sorted loaded models first, then by ID; a fuzzy `--model qwen3.8` could pick a preset's draft model. See [llama-cpp.md](docs/llama-cpp.md#manage-models) ([#12926](https://github.com/earendil-works/pi/pull/12926))
 - The public `message_end` session event now carries the persisted session `entryId`, so a host can edit or fork a message without scanning the session file
+- The package exports the MCP building blocks a host needs to manage servers in its own settings UI: `loadMcpConfig`, `addMcpServerConfig`, `updateMcpServerConfig`, `removeMcpServerConfig`, `probeMcpServer` (connect once, report tools or the failure), `signInMcpServerStandalone` and `usesMcpOAuth` (the same OAuth sign-in and credential store a session uses), plus `McpServerConnection` and `McpOAuthCredentialStore`
 
 ### Fixed
 

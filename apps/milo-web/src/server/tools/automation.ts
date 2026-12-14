@@ -19,6 +19,8 @@ export type AutomationRunContext = {
 	readonly allowedTools: readonly string[];
 	/** True when the tier skips approvals entirely. */
 	readonly fullAccess: boolean;
+	/** Whether this tier may call MCP tools; the read-only tier refuses them. */
+	readonly allowMcp: boolean;
 	/** Called when the model uses `report`; the runner reads it after settlement. */
 	onReport(report: AutomationReport): void;
 };
