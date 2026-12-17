@@ -58,7 +58,7 @@ export function ModelPicker() {
 			}
 			setError(null);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		} finally {
 			setBusy(false);
 		}
@@ -71,7 +71,7 @@ export function ModelPicker() {
 			loadCurrent(await setThinkingLevel(sessionId, level));
 			setError(null);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		} finally {
 			setBusy(false);
 		}

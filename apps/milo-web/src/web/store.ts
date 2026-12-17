@@ -25,6 +25,7 @@ import type {
 	UiTask,
 	UiTool,
 } from "../contract/events.ts";
+import { describeFailure, describeRuntimeFailure, type Failure } from "./lib/failure.ts";
 import { allowedProviderIds } from "./lib/provider-allowlist.ts";
 
 const MAX_TOOL_OUTPUT = 12_000;
@@ -40,6 +41,8 @@ type State = {
 	artifacts: Record<string, UiArtifact>;
 	/** The document the panel shows; null while the panel is empty. */
 	previewId: string | null;
+	/** Bumped by every "open this document" click, so re-opening a closed pane works. */
+	artifactNonce: number;
 	retry: UiRetry | null;
 	compaction: UiCompaction | null;
 	approvals: UiApproval[];
@@ -76,7 +79,12 @@ type State = {
 	fullAccess: boolean;
 	/** Connection state of the session stream; the UI keeps the last snapshot on error. */
 	connection: "connecting" | "open" | "closed";
-	error: string | null;
+	/** The last failure, already classified for a person; null when the page is healthy. */
+	error: Failure | null;
+	/** Bumped by "retry" while no session exists yet: the bootstrap effect runs again. */
+	bootstrapNonce: number;
+	/** Bumped by "retry" with a session open: the stream and its snapshot start over. */
+	streamNonce: number;
 	/**
 	 * Transient messages extensions reported through `ctx.ui.notify` (an MCP server
 	 * that failed to connect, a sign-in that expired). Not part of the transcript.
@@ -86,12 +94,14 @@ type State = {
 	automationVersion: number;
 	/** Bumped when an MCP server changed, including a sign-in that finished in the background. */
 	mcpVersion: number;
+	/** Bumped when a project, an approval or an automation changed: the board refetches. */
+	workbenchVersion: number;
 	/**
 	 * What the island shows. It lives here rather than in `Workspace` because the
 	 * rail and the session bar can both leave these views, and a local state would
 	 * leave the page stuck on one.
 	 */
-	view: "thread" | "automations" | "library";
+	view: "thread" | "workbench" | "automations" | "library";
 	/** Composer text. Lives here so the empty state can prefill it. */
 	draft: string;
 	/** While streaming, whether the next send steers the run or waits for it. */
@@ -106,7 +116,12 @@ type State = {
 	/** Apply a snapshot only when it still belongs to the page's session. */
 	loadCurrent(snapshot: SessionSnapshot): void;
 	apply(event: UiEvent, seq?: number): void;
-	setError(message: string | null): void;
+	/** Accepts anything that was thrown; null clears the notice. */
+	setError(cause: unknown): void;
+	/** Re-run the first-load flow (list, then the last session or a new one). */
+	retryBootstrap(): void;
+	/** Reopen the session stream and refetch the snapshot. */
+	reconnect(): void;
 	pushNotice(notice: Omit<Notice, "id">): void;
 	dismissNotice(id: number): void;
 	setConnection(state: State["connection"]): void;
@@ -118,6 +133,7 @@ type State = {
 	setCurrentModel(model: ModelSummary): void;
 	bumpAutomations(): void;
 	bumpMcp(): void;
+	bumpWorkbench(): void;
 };
 
 /** A notice an extension asked the page to show; `id` keeps React keys and dismissal unique. */
@@ -147,6 +163,7 @@ export const useStore = create<State>((set, get) => ({
 	queue: { steering: [], followUp: [] },
 	artifacts: {},
 	previewId: null,
+	artifactNonce: 0,
 	retry: null,
 	compaction: null,
 	approvals: [],
@@ -175,9 +192,12 @@ export const useStore = create<State>((set, get) => ({
 	fullAccess: false,
 	connection: "connecting",
 	error: null,
+	bootstrapNonce: 0,
+	streamNonce: 0,
 	notices: [],
 	automationVersion: 0,
 	mcpVersion: 0,
+	workbenchVersion: 0,
 	view: "thread",
 	draft: "",
 	steerMode: false,
@@ -191,7 +211,9 @@ export const useStore = create<State>((set, get) => ({
 	},
 
 	openArtifact(toolCallId) {
-		set({ previewId: toolCallId });
+		// The nonce is what makes "open the card that is already open" a request
+		// again after the pane was collapsed, without dropping the document.
+		set((state) => ({ previewId: toolCallId, artifactNonce: state.artifactNonce + 1 }));
 	},
 
 	closeArtifact() {
@@ -242,8 +264,20 @@ export const useStore = create<State>((set, get) => ({
 		if (get().sessionId === snapshot.id) get().load(snapshot);
 	},
 
-	setError(message) {
-		set({ error: message });
+	setError(cause) {
+		set({ error: cause === null || cause === undefined ? null : describeFailure(cause) });
+	},
+
+	retryBootstrap() {
+		set((state) => ({ bootstrapNonce: state.bootstrapNonce + 1, error: null }));
+	},
+
+	reconnect() {
+		set((state) => ({
+			streamNonce: state.streamNonce + 1,
+			connection: "connecting",
+			error: null,
+		}));
 	},
 
 	pushNotice(notice) {
@@ -306,6 +340,10 @@ export const useStore = create<State>((set, get) => ({
 
 	bumpMcp() {
 		set((state) => ({ mcpVersion: state.mcpVersion + 1 }));
+	},
+
+	bumpWorkbench() {
+		set((state) => ({ workbenchVersion: state.workbenchVersion + 1 }));
 	},
 
 	apply(event, seq = 0) {
@@ -433,7 +471,7 @@ export const useStore = create<State>((set, get) => ({
 				set({ fullAccess: event.enabled });
 				return;
 			case "error":
-				set({ error: event.message });
+				set({ error: describeRuntimeFailure(event.message) });
 				return;
 			default:
 				return;

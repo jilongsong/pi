@@ -58,6 +58,21 @@
 	--composer-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 10px 28px -18px rgb(0 0 0 / 0.24),
 		inset 0 1px 0 var(--glass-highlight);
 
+	/*
+	 * Syntax colors. Also used as a CSS-only, theme-switched palette instead of
+	 * shipping a stylesheet from the highlighter: two accents per theme, and
+	 * every token keeps 4.5:1 against the code block's tinted surface.
+	 */
+	--code-keyword: #a626a4;
+	--code-string: #2e7d32;
+	--code-number: #b45309;
+	--code-comment: #7c828c;
+	--code-title: #1c5fd4;
+	--code-attr: #c2410c;
+	--code-regexp: #0b7285;
+	--code-meta: #6b7280;
+	--code-deleted: #b91c1c;
+
 	/* LiquidGlass rim: a bright hairline on light glass, a quiet one on dark (showcase only). */
 	--lg-rim: rgb(255 255 255 / 0.55);
 	--lg-rim-soft: rgb(255 255 255 / 0.3);
@@ -102,6 +117,16 @@
 
 	--composer-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 14px 32px -20px rgb(0 0 0 / 0.75),
 		inset 0 1px 0 var(--glass-highlight);
+
+	--code-keyword: #e9a6f5;
+	--code-string: #8fe0b0;
+	--code-number: #ffc078;
+	--code-comment: #8b9099;
+	--code-title: #86c5ff;
+	--code-attr: #ffb59e;
+	--code-regexp: #6fd8e0;
+	--code-meta: #a4aab4;
+	--code-deleted: #ff9a90;
 
 	--lg-rim: rgb(255 255 255 / 0.12);
 	--lg-rim-soft: rgb(255 255 255 / 0.05);
@@ -485,21 +510,11 @@
 	padding: 1px 4px;
 	background: color-mix(in oklab, var(--foreground) 6%, transparent);
 }
-.md pre {
-	margin: 0 0 12px;
-	padding: 10px 12px;
-	border: 1px solid var(--border);
-	border-radius: 10px;
-	background: color-mix(in oklab, var(--foreground) 4%, transparent);
-	overflow: auto;
-}
-.md pre code {
-	padding: 0;
-	border-radius: 0;
-	background: none;
-	font-size: 12px;
-	line-height: 19px;
-}
+/*
+ * Fenced blocks do not use .md pre: the Markdown renderer turns each one into
+ * CodeBlock (header + highlighted body), whose styles live at the end of this
+ * file. A .md pre rule here would put a second border inside that wrapper.
+ */
 .md a {
 	color: var(--primary);
 	text-decoration: none;
@@ -550,4 +565,110 @@
 }
 .wheel-scroll::-webkit-scrollbar {
 	display: none;
+}
+
+/*
+ * Fenced code in a conversation: a header that names the language and offers
+ * copy, then the block itself. The header is what makes a 12px mono block read
+ * as a file rather than a paragraph with a gray box around it.
+ */
+.code-block {
+	margin: 0 0 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: color-mix(in oklab, var(--foreground) 4%, transparent);
+	overflow: hidden;
+}
+.code-block-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 2px 6px 2px 10px;
+	border-bottom: 1px solid var(--border);
+}
+.code-block-lang {
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	line-height: 16px;
+	letter-spacing: 0.02em;
+	color: var(--muted-foreground);
+}
+.code-block-body {
+	margin: 0;
+	padding: 10px 12px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	overflow: auto;
+}
+.code-block-body code {
+	padding: 0;
+	border-radius: 0;
+	background: none;
+	font-size: 12px;
+	line-height: 19px;
+	tab-size: 2;
+}
+
+/* highlight.js token classes, mapped onto the palette above. */
+.hljs-keyword,
+.hljs-literal,
+.hljs-type,
+.hljs-built_in,
+.hljs-doctag {
+	color: var(--code-keyword);
+}
+.hljs-string,
+.hljs-addition,
+.hljs-template-tag {
+	color: var(--code-string);
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+	color: var(--code-number);
+}
+.hljs-comment,
+.hljs-quote {
+	color: var(--code-comment);
+	font-style: italic;
+}
+.hljs-title,
+.hljs-section,
+.hljs-function,
+.hljs-class {
+	color: var(--code-title);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-tag,
+.hljs-name,
+.hljs-selector-tag,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+	color: var(--code-attr);
+}
+.hljs-regexp,
+.hljs-formula {
+	color: var(--code-regexp);
+}
+.hljs-meta {
+	color: var(--code-meta);
+}
+.hljs-deletion {
+	color: var(--code-deleted);
+}
+.hljs-operator,
+.hljs-punctuation {
+	color: var(--muted-foreground);
+}
+.hljs-emphasis {
+	font-style: italic;
+}
+.hljs-strong {
+	font-weight: 600;
 }

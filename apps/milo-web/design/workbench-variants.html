@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>智能工作台 · 苹果式驾驶舱</title>
+<style>
+	/* Apple-style direction: neutral gray canvas, white cards with a 1px light
+	   border and a soft shadow, one blue accent, sentence-case gray labels,
+	   tabular numerals, and one dark "focus" card. No serif, no uppercase
+	   tracking, no color beyond the system palette. Fonts come from the
+	   workspace's @fontsource packages through Vite's /@fs. */
+	@font-face {
+		font-family: "Instrument Sans";
+		src: url("/@fs/F:/workspace/pi/node_modules/@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2") format("woff2-variations");
+		font-weight: 400 700; font-style: normal; font-display: swap;
+	}
+
+	:root {
+		--ink: #1d1d1f;
+		--ink-2: #6e6e73;
+		--ink-3: #a1a1a6;
+		--hair: rgb(0 0 0 / 0.07);
+		--hair-2: rgb(0 0 0 / 0.045);
+		--canvas: #f2f2f4;
+		--card: #ffffff;
+		--fill: rgb(120 120 128 / 0.1);
+		--fill-2: rgb(120 120 128 / 0.16);
+		--blue: #0071e3;
+		--blue-soft: rgb(0 113 227 / 0.1);
+		--green: #248a3d;
+		--green-soft: rgb(36 138 61 / 0.1);
+		--amber: #b25000;
+		--amber-soft: rgb(255 149 0 / 0.12);
+		--red: #d70015;
+		--red-soft: rgb(255 59 48 / 0.1);
+		--r-card: 16px;
+		--r-tile: 18px;
+		--r-ctl: 10px;
+		--shadow-card: 0 0 0 0.5px rgb(0 0 0 / 0.04), 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -14px rgb(0 0 0 / 0.16);
+		--shadow-pop: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.06), 0 24px 56px -18px rgb(0 0 0 / 0.3);
+		--spring: cubic-bezier(0.32, 0.72, 0, 1);
+		--sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+		--mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		background: var(--canvas);
+		color: var(--ink);
+		font-family: var(--sans);
+		-webkit-font-smoothing: antialiased;
+		letter-spacing: -0.003em;
+	}
+	.num { font-variant-numeric: tabular-nums; }
+	.page { max-width: 1000px; margin: 0 auto; padding: 44px 32px 96px; }
+	h1 { font-size: 26px; font-weight: 640; letter-spacing: -0.028em; margin: 0 0 8px; }
+	.sub { color: var(--ink-2); font-size: 13px; line-height: 20px; margin: 0 0 8px; max-width: 700px; }
+	.meta { color: var(--ink-3); font-size: 11.5px; line-height: 18px; margin: 0 0 32px; }
+	h2.section { font-size: 17px; font-weight: 620; letter-spacing: -0.02em; margin: 46px 0 5px; }
+
+	.variant { margin: 0 0 32px; }
+	.variant > header { display: flex; align-items: baseline; gap: 9px; padding: 0 3px; }
+	.variant h3 { font-size: 15px; font-weight: 620; letter-spacing: -0.018em; margin: 0; }
+	.variant .pick { font-size: 11px; font-weight: 500; color: var(--ink-3); }
+	.variant .pick.best { color: var(--blue); }
+	.variant .note { color: var(--ink-2); font-size: 12px; line-height: 18px; margin: 3px 0 14px; max-width: 700px; padding: 0 3px; }
+
+	/* ---------- window ---------- */
+	.stage { background: rgb(255 255 255 / 0.55); border-radius: 26px; padding: 10px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.6); }
+	.win {
+		display: grid; grid-template-columns: 156px minmax(0, 1fr);
+		background: var(--canvas);
+		border-radius: 18px;
+		overflow: hidden;
+		box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.09), 0 1px 3px rgb(0 0 0 / 0.06), 0 30px 60px -34px rgb(0 0 0 / 0.35);
+	}
+	.win.solo { grid-template-columns: minmax(0, 1fr); }
+
+	/* ---------- rail ---------- */
+	.rail { background: rgb(240 240 243 / 0.86); backdrop-filter: blur(20px); padding: 14px 10px 12px; display: flex; flex-direction: column; min-width: 0; box-shadow: inset -0.5px 0 0 var(--hair); }
+	.rail .brand { display: flex; align-items: center; gap: 7px; padding: 0 6px 14px; }
+	.rail .brand i { width: 18px; height: 18px; border-radius: 5.5px; background: linear-gradient(160deg, #3a3a3c, #1d1d1f); flex: none; }
+	.rail .brand b { font-size: 12.5px; font-weight: 620; letter-spacing: -0.01em; }
+	.rail .nav { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2); }
+	.rail .nav.on { background: var(--card); color: var(--ink); font-weight: 550; box-shadow: 0 0.5px 1.5px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.04); }
+	.rail .nav .n { margin-left: auto; font-size: 10.5px; font-weight: 550; color: var(--red); background: var(--red-soft); border-radius: 999px; min-width: 16px; height: 15px; line-height: 15px; text-align: center; padding: 0 4px; }
+	.rail .cap { font-size: 11px; font-weight: 550; color: var(--ink-3); padding: 16px 8px 5px; }
+	.rail .proj { display: flex; align-items: center; gap: 7px; height: 23px; padding: 0 8px; border-radius: 7px; font-size: 12px; color: var(--ink-2); min-width: 0; }
+	.rail .proj span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.rail .proj em { margin-left: auto; font-style: normal; font-size: 10.5px; color: var(--ink-3); flex: none; font-variant-numeric: tabular-nums; }
+	.rail .proj i { width: 5px; height: 5px; border-radius: 999px; background: var(--ink-3); flex: none; }
+	.rail .proj i.run { background: var(--blue); box-shadow: 0 0 0 2.5px var(--blue-soft); }
+	.rail .proj i.due { background: var(--red); }
+	.rail .foot { margin-top: auto; display: flex; align-items: center; gap: 6px; padding: 8px 8px 0; font-size: 11px; color: var(--ink-3); }
+	.rail .foot i { width: 5px; height: 5px; border-radius: 999px; background: var(--green); }
+
+	/* ---------- top bar ---------- */
+	.top { height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 20px; }
+	.top .wt { font-size: 13.5px; font-weight: 620; letter-spacing: -0.015em; }
+	.top .grow { flex: 1; }
+	.top .dt { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+	.env {
+		position: relative; width: 32px; height: 32px; border-radius: 999px;
+		background: var(--card); color: var(--ink-2);
+		display: inline-flex; align-items: center; justify-content: center; flex: none;
+		box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.07), 0 1px 3px rgb(0 0 0 / 0.07);
+	}
+	.env.open { color: var(--ink); }
+	.env .badge {
+		position: absolute; top: -3px; right: -4px;
+		min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+		background: var(--red); color: #fff; font-size: 10px; font-weight: 620; line-height: 16px; text-align: center;
+		box-shadow: 0 0 0 2px var(--canvas); font-variant-numeric: tabular-nums;
+	}
+
+	/* ---------- greeting ---------- */
+	.main { padding: 4px 20px 18px; min-width: 0; }
+	.greet { display: flex; align-items: flex-end; gap: 20px; padding: 4px 2px 18px; }
+	.greet .l { flex: 1; min-width: 0; }
+	.greet .k { font-size: 11px; font-weight: 550; color: var(--ink-3); margin-bottom: 6px; }
+	.greet h4 { margin: 0; font-size: 32px; font-weight: 640; letter-spacing: -0.032em; line-height: 1.1; }
+	.greet p { margin: 7px 0 0; font-size: 12.5px; line-height: 19px; color: var(--ink-2); }
+	.greet p b { font-weight: 560; color: var(--ink); }
+	.greet p .t { color: var(--red); font-weight: 560; font-variant-numeric: tabular-nums; }
+	.week { flex: none; display: flex; align-items: flex-end; gap: 5px; height: 46px; padding-bottom: 1px; }
+	.week .b { width: 9px; border-radius: 3px; background: var(--fill-2); }
+	.week .b.on { background: var(--blue); }
+	.week .b.zero { height: 3px !important; }
+
+	/* ---------- stat card ---------- */
+	.card { background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-card); }
+	.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+	.stats .s { padding: 12px 16px 13px; min-width: 0; box-shadow: inset -0.5px 0 0 var(--hair-2); }
+	.stats .s:last-child { box-shadow: none; }
+	.stats .k { font-size: 11px; font-weight: 550; color: var(--ink-3); margin-bottom: 3px; }
+	.stats .v { font-size: 24px; font-weight: 640; letter-spacing: -0.03em; line-height: 28px; font-variant-numeric: tabular-nums; }
+	.stats .v.hot { color: var(--red); }
+	.stats .n { font-size: 11px; color: var(--ink-3); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.stats .n.warn { color: var(--red); }
+
+	/* ---------- section label ---------- */
+	.slabel { display: flex; align-items: baseline; gap: 8px; padding: 18px 2px 9px; }
+	.slabel b { font-size: 13px; font-weight: 620; letter-spacing: -0.01em; }
+	.slabel .cnt { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+	.slabel .more { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+
+	/* ---------- project cards ---------- */
+	.pgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+	.pc { background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-card); padding: 13px 14px 11px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+	.pc .hd { display: flex; align-items: center; gap: 7px; min-width: 0; }
+	.pc .nm { font-size: 13.5px; font-weight: 620; letter-spacing: -0.012em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.pc .pill { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 3px; border-radius: 999px; padding: 1px 6px; font-size: 10px; font-weight: 550; white-space: nowrap; }
+	.pc .pill i { width: 4px; height: 4px; border-radius: 999px; background: currentColor; }
+	.pc .pill.run { color: var(--blue); background: var(--blue-soft); }
+	.pc .pill.due { color: var(--red); background: var(--red-soft); }
+	.pc .pill.stale { color: var(--amber); background: var(--amber-soft); }
+	.pc .pill.idle { color: var(--ink-3); background: var(--fill); }
+	.pc .goal { font-size: 11.5px; line-height: 16px; color: var(--ink-2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-height: 32px; }
+	.pc .line { font-size: 11.5px; line-height: 16px; color: var(--ink); display: flex; gap: 6px; min-width: 0; }
+	.pc .line b { font-weight: 500; color: var(--ink-3); flex: none; }
+	.pc .line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.pc .line span.mute { color: var(--ink-3); }
+	.pc .ft { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+	.pc .bar { flex: 1; height: 3px; border-radius: 999px; background: var(--fill); overflow: hidden; }
+	.pc .bar i { display: block; height: 3px; border-radius: 999px; background: var(--ink); }
+	.pc .bar i.run { background: var(--blue); }
+	.pc .bar i.stale { background: var(--ink-3); }
+	.pc .ft .t { font-size: 10.5px; color: var(--ink-3); flex: none; font-variant-numeric: tabular-nums; }
+	.pc.add { align-items: center; justify-content: center; color: var(--ink-3); font-size: 12px; gap: 5px; background: rgb(255 255 255 / 0.45); box-shadow: inset 0 0 0 1px var(--hair); }
+
+	/* ---------- two columns ---------- */
+	.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 11px; margin-top: 18px; }
+	.panel { background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-card); overflow: hidden; }
+	.panel .ph { display: flex; align-items: baseline; gap: 7px; padding: 12px 15px 8px; }
+	.panel .ph b { font-size: 12.5px; font-weight: 620; }
+	.panel .ph .cnt { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+	.panel .ph .more { margin-left: auto; font-size: 11.5px; color: var(--ink-3); }
+	.row { display: flex; align-items: center; gap: 9px; padding: 7px 15px; box-shadow: inset 0 0.5px 0 var(--hair-2); min-width: 0; }
+	.row .tm { width: 42px; flex: none; font-size: 12.5px; font-weight: 560; font-variant-numeric: tabular-nums; }
+	.row .tx { min-width: 0; flex: 1; }
+	.row .tx b { display: block; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.row .tx span { display: block; font-size: 10.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.row .st { flex: none; font-size: 10.5px; color: var(--ink-3); display: flex; align-items: center; gap: 4px; }
+	.row .st i { width: 5px; height: 5px; border-radius: 999px; background: var(--green); }
+	.row .st.gray i { background: var(--ink-3); }
+	.row .st.hot { color: var(--red); }
+	.row .st.hot i { background: var(--red); }
+	.row .cd { flex: none; font-size: 11.5px; font-weight: 560; color: var(--red); font-variant-numeric: tabular-nums; }
+	.row .cd.calm { color: var(--ink-3); font-weight: 500; }
+	.row .btn2 { flex: none; font-size: 11.5px; color: var(--blue); font-weight: 500; }
+
+	/* ---------- composer ---------- */
+	.composer { margin-top: 14px; display: flex; align-items: center; gap: 9px; background: var(--card); border-radius: 999px; box-shadow: var(--shadow-card); padding: 8px 8px 8px 16px; font-size: 12.5px; color: var(--ink-3); }
+	.composer .grow { flex: 1; }
+	.composer .send { width: 26px; height: 26px; border-radius: 999px; background: var(--blue); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+	.composer kbd { font-family: inherit; font-size: 10.5px; color: var(--ink-3); background: var(--fill); border-radius: 6px; padding: 2px 6px; }
+
+	/* ---------- focus variant ---------- */
+	.dark {
+		border-radius: var(--r-tile);
+		background: linear-gradient(158deg, #1c1c1e 0%, #2c2c2e 62%, #3a3a3c 100%);
+		color: #f5f5f7; padding: 18px 20px;
+		display: flex; align-items: center; gap: 20px;
+		box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 12px 32px -18px rgb(0 0 0 / 0.5);
+		position: relative; overflow: hidden;
+	}
+	.dark .l { flex: 1; min-width: 0; }
+	.dark .tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 550; color: #7ab8ff; }
+	.dark .tag i { width: 6px; height: 6px; border-radius: 999px; background: #0a84ff; box-shadow: 0 0 0 3px rgb(10 132 255 / 0.22); }
+	.dark h4 { margin: 8px 0 3px; font-size: 22px; font-weight: 620; letter-spacing: -0.026em; }
+	.dark .doing { font-size: 12px; line-height: 18px; color: rgb(245 245 247 / 0.72); }
+	.dark .doing code { font-family: var(--mono); font-size: 11px; background: rgb(255 255 255 / 0.1); border-radius: 5px; padding: 1px 5px; }
+	.dark .acts { display: flex; gap: 8px; margin-top: 13px; }
+	.btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 13px; border-radius: 999px; font-size: 12px; font-weight: 550; white-space: nowrap; }
+	.btn.blue { background: var(--blue); color: #fff; }
+	.btn.gray { background: var(--fill); color: var(--ink); }
+	.btn.ghost { background: rgb(255 255 255 / 0.12); color: #f5f5f7; }
+	.btn.tiny { height: 24px; padding: 0 10px; font-size: 11.5px; }
+	.ring { flex: none; position: relative; width: 92px; height: 92px; }
+	.ring svg { transform: rotate(-90deg); }
+	.ring .t { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+	.ring .t b { font-size: 19px; font-weight: 640; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+	.ring .t span { font-size: 9.5px; color: rgb(245 245 247 / 0.55); margin-top: 1px; }
+	.minis { margin-top: 11px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+	.mini { background: var(--card); border-radius: 14px; box-shadow: var(--shadow-card); padding: 11px 13px; min-width: 0; }
+	.mini .k { font-size: 10.5px; font-weight: 550; color: var(--ink-3); }
+	.mini .v { font-size: 19px; font-weight: 640; letter-spacing: -0.028em; font-variant-numeric: tabular-nums; margin-top: 1px; }
+	.mini .v.hot { color: var(--red); }
+	.mini .n { font-size: 10.5px; color: var(--ink-3); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+	/* ---------- envelope popover ---------- */
+	.popstage { position: relative; background: var(--canvas); border-radius: 20px; padding: 22px 24px 28px; min-height: 372px; overflow: hidden; box-shadow: inset 0 0 0 0.5px var(--hair); }
+	.popstage .pbar { display: flex; align-items: center; gap: 9px; font-size: 11.5px; color: var(--ink-3); }
+	.popstage .pbar .grow { flex: 1; }
+	.pop {
+		position: relative; margin: 12px 0 0 auto; width: 356px;
+		background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-pop);
+		overflow: hidden;
+	}
+	.pop .hd { display: flex; align-items: baseline; gap: 7px; padding: 13px 16px 9px; }
+	.pop .hd b { font-size: 13px; font-weight: 620; }
+	.pop .hd .c { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+	.pop .hd .grow { flex: 1; }
+	.pop .hd .s { font-size: 11px; color: var(--blue); }
+	.pop .it { padding: 9px 16px 11px; position: relative; box-shadow: inset 0 0.5px 0 var(--hair-2); }
+	.pop .it .t1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+	.pop .it .dot { width: 6px; height: 6px; border-radius: 999px; background: var(--red); flex: none; }
+	.pop .it .dot.q { background: #ff9500; }
+	.pop .it .who { font-size: 11px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.pop .it .cd { margin-left: auto; font-size: 11.5px; font-weight: 560; color: var(--red); flex: none; font-variant-numeric: tabular-nums; }
+	.pop .it .cd.calm { color: var(--ink-3); font-weight: 500; }
+	.pop .it .t2 { font-size: 12.5px; font-weight: 500; margin-top: 3px; line-height: 17px; }
+	.pop .it .t2 code { font-family: var(--mono); font-size: 11px; background: var(--fill); border-radius: 5px; padding: 1px 5px; }
+	.pop .it .acts { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+	.pop .it .acts .grow { flex: 1; }
+	.pop .it .prog { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--red); opacity: 0.5; border-radius: 0 2px 2px 0; }
+	.pop .ft { display: flex; align-items: center; gap: 7px; padding: 10px 16px 12px; box-shadow: inset 0 0.5px 0 var(--hair-2); font-size: 11px; color: var(--ink-3); }
+	.pop .ft .grow { flex: 1; }
+	.pop .ft .s { color: var(--blue); }
+	.popempty { width: 356px; margin: 12px 0 0 auto; background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-pop); padding: 26px 20px 22px; text-align: center; }
+	.popempty .ok { width: 34px; height: 34px; margin: 0 auto 10px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); display: flex; align-items: center; justify-content: center; }
+	.popempty b { display: block; font-size: 13px; font-weight: 620; margin-bottom: 4px; }
+	.popempty p { margin: 0; font-size: 11.5px; line-height: 18px; color: var(--ink-2); }
+
+	/* ---------- states / spec ---------- */
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	.box { background: var(--card); border-radius: var(--r-card); box-shadow: var(--shadow-card); padding: 16px 17px; }
+	.box h4 { margin: 0 0 3px; font-size: 13px; font-weight: 620; }
+	.box .note { margin: 0 0 14px; font-size: 11.5px; line-height: 17px; color: var(--ink-2); }
+	.blank { background: rgb(255 255 255 / 0.5); border-radius: 14px; box-shadow: inset 0 0 0 1px var(--hair); padding: 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+	.blank b { font-size: 14px; font-weight: 620; letter-spacing: -0.015em; }
+	.blank p { margin: 0; font-size: 11.5px; line-height: 17px; color: var(--ink-2); max-width: 300px; }
+	.blank .acts { display: flex; gap: 8px; margin-top: 5px; }
+	.skel { display: flex; flex-direction: column; gap: 9px; }
+	.skel .l { height: 12px; border-radius: 6px; background: var(--fill); }
+	.skel .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+	.skel .row div { height: 74px; border-radius: var(--r-card); background: var(--fill); }
+	table { width: 100%; border-collapse: collapse; font-size: 12px; }
+	th, td { text-align: left; padding: 8px 4px; box-shadow: inset 0 -0.5px 0 var(--hair-2); vertical-align: top; }
+	th { font-size: 11px; font-weight: 550; color: var(--ink-3); }
+	td.m { font-family: var(--mono); font-size: 10.5px; }
+	td.dim { color: var(--ink-2); }
+	.swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+	.sw { display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--ink-3); min-width: 0; }
+	.sw i { width: 26px; height: 26px; border-radius: 8px; flex: none; box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.1); }
+	.sw b { display: block; font-size: 11.5px; color: var(--ink); font-weight: 550; }
+	.typescale { display: flex; flex-direction: column; gap: 11px; }
+	.typescale .r { display: flex; align-items: flex-start; gap: 12px; box-shadow: inset 0 -0.5px 0 var(--hair-2); padding-bottom: 10px; }
+	.typescale .r .lbl { width: 96px; flex: none; font-size: 10.5px; color: var(--ink-3); padding-top: 3px; }
+	@media (max-width: 620px) {
+		.win { grid-template-columns: 1fr; }
+		.rail { display: none; }
+		.pgrid, .cols, .minis, .stats, .grid2, .swatches { grid-template-columns: 1fr; }
+	}
+</style>
+</head>
+<body>
+<div class="page">
+	<h1>智能工作台 · 驾驶舱</h1>
+	<p class="sub">
+		苹果的界面语言：灰底、白卡、极少的分割线、一个蓝色强调色、大字号数字与克制的阴影。
+		收件箱是一枚悬浮的圆形信封，点了才展开；定时任务和“等你答复”各占一张卡，和项目并列。
+	</p>
+	<p class="meta">5 个项目 · 2 条待审批 · 1 条待提问 · 4 个定时任务</p>
+
+	<!-- ========== 一 · 驾驶舱 ========== -->
+	<section class="variant">
+		<header><h3>一 · 驾驶舱</h3><span class="pick best">recommended</span></header>
+		<p class="note">
+			一屏三段：问候与本周节奏、四个数字、项目卡；下面并排「定时任务」与「待你答复」。
+			项目卡只有三件事：目标、下一步、进度，其余收进悬停。
+		</p>
+		<div class="stage">
+			<div class="win">
+				<aside class="rail">
+					<div class="brand"><i></i><b>Milo</b></div>
+					<div class="nav on">工作台<span class="n">3</span></div>
+					<div class="nav">自动化</div>
+					<div class="nav">能力库</div>
+					<div class="cap">项目</div>
+					<div class="proj"><i class="run"></i><span>pi</span><em>3</em></div>
+					<div class="proj"><i></i><span>milo</span><em>9</em></div>
+					<div class="proj"><i></i><span>metric-core</span><em>4</em></div>
+					<div class="proj"><i></i><span>hongyang-agent</span><em>2</em></div>
+					<div class="proj"><i></i><span>ai-chatbot</span><em>1</em></div>
+					<div class="foot"><i></i>飞书在线</div>
+				</aside>
+				<div style="min-width:0">
+					<div class="top">
+						<span class="wt">智能工作台</span>
+						<span class="grow"></span>
+						<span class="dt">11 月 30 日 周日 · 09:24</span>
+						<span class="env" title="收件箱">
+							<svg width="16" height="13" viewBox="0 0 18 14" fill="none" aria-hidden="true"><rect x="0.7" y="0.7" width="16.6" height="12.6" rx="2.2" stroke="currentColor" stroke-width="1.25"/><path d="M1.6 2.8 9 7.9l7.4-5.1" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+							<span class="badge">3</span>
+						</span>
+					</div>
+
+					<div class="main">
+						<div class="greet">
+							<div class="l">
+								<div class="k">早上好</div>
+								<h4>两件事等你。</h4>
+								<p>pi 的 <b>npm run check</b> 在等批准，<span class="t">还剩 3:12</span>；milo 的日报表单今天到期。</p>
+							</div>
+							<div class="week" aria-hidden="true">
+								<span class="b zero" style="height:3px"></span>
+								<span class="b" style="height:15px"></span>
+								<span class="b" style="height:27px"></span>
+								<span class="b" style="height:10px"></span>
+								<span class="b" style="height:20px"></span>
+								<span class="b zero" style="height:3px"></span>
+								<span class="b on" style="height:40px"></span>
+							</div>
+						</div>
+
+						<div class="card stats">
+							<div class="s"><div class="k">项目</div><div class="v num">5</div><div class="n">2 个本周动过</div></div>
+							<div class="s"><div class="k">进行中</div><div class="v num">2</div><div class="n">pi · milo</div></div>
+							<div class="s"><div class="k">等你答复</div><div class="v num hot">3</div><div class="n warn">最早 3 分钟后超时</div></div>
+							<div class="s"><div class="k">定时任务</div><div class="v num">4</div><div class="n">下一次 18:30</div></div>
+						</div>
+
+						<div class="slabel"><b>项目</b><span class="cnt">5 个</span><span class="more">管理 ›</span></div>
+						<div class="pgrid">
+							<div class="pc">
+								<div class="hd"><span class="nm">pi</span><span class="pill run"><i></i>运行中</span></div>
+								<div class="goal">把所有会话里等你答复的审批与提问收进一个队列，页面与飞书共用同一份决定。</div>
+								<div class="line"><b>下一步</b><span>跑一次带 board 的真实会话</span></div>
+								<div class="ft"><span class="bar"><i class="run" style="width:42%"></i></span><span class="t">S2 / 5</span></div>
+							</div>
+							<div class="pc">
+								<div class="hd"><span class="nm">milo</span><span class="pill due"><i></i>今天到期</span></div>
+								<div class="goal">研发日报不再手填，git log 直接进飞书表单。</div>
+								<div class="line"><b>下一步</b><span>定「今日完成」是文本还是选条</span></div>
+								<div class="ft"><span class="bar"><i style="width:60%"></i></span><span class="t">3 / 5</span></div>
+							</div>
+							<div class="pc">
+								<div class="hd"><span class="nm">metric-core</span><span class="pill stale"><i></i>过期</span></div>
+								<div class="goal">点位可算率 62% → 85%。</div>
+								<div class="line"><b>下一步</b><span class="mute">未填写，建议重跑 digest</span></div>
+								<div class="ft"><span class="bar"><i class="stale" style="width:8%"></i></span><span class="t">5 天前</span></div>
+							</div>
+							<div class="pc">
+								<div class="hd"><span class="nm">hongyang</span><span class="pill idle"><i></i>3 天未动</span></div>
+								<div class="goal">屏幕采集插件。</div>
+								<div class="line"><b>下一步</b><span class="mute">未填写目标</span></div>
+								<div class="ft"><span class="bar"><i class="stale" style="width:8%"></i></span><span class="t">3 天前</span></div>
+							</div>
+							<div class="pc">
+								<div class="hd"><span class="nm">ai-chatbot</span><span class="pill idle"><i></i>一周未动</span></div>
+								<div class="goal">客服机器人接入内部知识库。</div>
+								<div class="line"><b>下一步</b><span>整理三段对话成评测集</span></div>
+								<div class="ft"><span class="bar"><i style="width:25%"></i></span><span class="t">1 / 4</span></div>
+							</div>
+							<div class="pc add">
+								<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+								添加项目
+							</div>
+						</div>
+
+						<div class="cols">
+							<div class="panel">
+								<div class="ph"><b>定时任务</b><span class="cnt">4 个</span><span class="more">全部 ›</span></div>
+								<div class="row"><span class="tm num">08:30</span><span class="tx"><b>早间汇总</b><span>每天 · 推送到飞书</span></span><span class="st"><i></i>今天正常</span></div>
+								<div class="row"><span class="tm num">09:00</span><span class="tx"><b>依赖巡检</b><span>每 6 小时 · 只读</span></span><span class="st gray"><i></i>无变化</span></div>
+								<div class="row"><span class="tm num">18:00</span><span class="tx"><b>周报</b><span>每周五 · 5 个项目</span></span><span class="st gray"><i></i>下次 5 天</span></div>
+								<div class="row"><span class="tm num">22:30</span><span class="tx"><b>项目 digest</b><span>每天 · 5 个项目</span></span><span class="st"><i></i>昨天</span></div>
+							</div>
+							<div class="panel">
+								<div class="ph"><b>等你答复</b><span class="cnt">3 条</span><span class="more">信封 ›</span></div>
+								<div class="row"><span class="tm" style="width:34px;color:var(--ink-3);font-weight:500;font-size:11.5px">审批</span><span class="tx"><b>bash npm run check</b><span>pi · 重构会话索引</span></span><span class="cd">3:12</span><span class="btn2">允许</span></div>
+								<div class="row"><span class="tm" style="width:34px;color:var(--ink-3);font-weight:500;font-size:11.5px">审批</span><span class="tx"><b>write docs/report.md</b><span>milo · 日报表单</span></span><span class="cd">4:40</span><span class="btn2">允许</span></div>
+								<div class="row"><span class="tm" style="width:34px;color:var(--ink-3);font-weight:500;font-size:11.5px">提问</span><span class="tx"><b>D1 取平均还是累计？</b><span>metric-core · 指标口径</span></span><span class="cd calm">3 选项</span><span class="btn2">回答</span></div>
+							</div>
+						</div>
+
+						<div class="composer">
+							<span class="grow">问工作台，或者直接说要做什么</span>
+							<kbd>⌘K</kbd>
+							<span class="send"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 11.5V2.5M3.4 6.1 7 2.5l3.6 3.6" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!-- ========== 二 · 焦点 ========== -->
+	<section class="variant">
+		<header><h3>二 · 焦点</h3><span class="pick">focus</span></header>
+		<p class="note">
+			深色主卡只放“正在发生的一件事”，右边的环是这次审批剩下的 5 分钟；
+			下面三张浅色小卡补上数量，其余项目与排程收进下半页。适合一天只推进一个项目的时候。
+		</p>
+		<div class="stage">
+			<div class="win">
+				<aside class="rail">
+					<div class="brand"><i></i><b>Milo</b></div>
+					<div class="nav on">工作台<span class="n">3</span></div>
+					<div class="nav">自动化</div>
+					<div class="nav">能力库</div>
+					<div class="cap">项目</div>
+					<div class="proj"><i class="run"></i><span>pi</span><em>3</em></div>
+					<div class="proj"><i></i><span>milo</span><em>9</em></div>
+					<div class="proj"><i></i><span>metric-core</span><em>4</em></div>
+					<div class="proj"><i></i><span>hongyang-agent</span><em>2</em></div>
+					<div class="foot"><i></i>飞书在线</div>
+				</aside>
+				<div style="min-width:0">
+					<div class="top">
+						<span class="wt">智能工作台</span>
+						<span class="grow"></span>
+						<span class="dt">11 月 30 日 周日 · 09:24</span>
+						<span class="env" title="收件箱">
+							<svg width="16" height="13" viewBox="0 0 18 14" fill="none" aria-hidden="true"><rect x="0.7" y="0.7" width="16.6" height="12.6" rx="2.2" stroke="currentColor" stroke-width="1.25"/><path d="M1.6 2.8 9 7.9l7.4-5.1" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+							<span class="badge">3</span>
+						</span>
+					</div>
+					<div class="main">
+						<div class="dark">
+							<div class="l">
+								<span class="tag"><i></i>正在运行</span>
+								<h4>pi · 重构会话索引</h4>
+								<div class="doing">刚改完 <code>#sweepIdle</code>，现在运行 <code>npm run check</code>，等你批准。已经跑了 2 分 14 秒。</div>
+								<div class="acts"><span class="btn blue">处理这条审批</span><span class="btn ghost">打开会话</span><span class="btn ghost">停止</span></div>
+							</div>
+							<div class="ring">
+								<svg width="92" height="92" viewBox="0 0 92 92" aria-hidden="true">
+									<circle cx="46" cy="46" r="40" fill="none" stroke="rgb(255 255 255 / 0.14)" stroke-width="5"/>
+									<circle cx="46" cy="46" r="40" fill="none" stroke="#0a84ff" stroke-width="5" stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="134"/>
+								</svg>
+								<div class="t"><b class="num">3:12</b><span>剩余</span></div>
+							</div>
+						</div>
+
+						<div class="minis">
+							<div class="mini"><div class="k">等你答复</div><div class="v hot num">3</div><div class="n">2 审批 · 1 提问</div></div>
+							<div class="mini"><div class="k">今天到期</div><div class="v num">1</div><div class="n">milo · 日报表单</div></div>
+							<div class="mini"><div class="k">下一次定时</div><div class="v num">18:30</div><div class="n">晚间回顾</div></div>
+						</div>
+
+						<div class="cols">
+							<div class="panel">
+								<div class="ph"><b>其余项目</b><span class="cnt">4 个</span><span class="more">全部 ›</span></div>
+								<div class="row"><span class="tm" style="width:auto;font-size:12px;font-weight:500">milo</span><span class="tx"><span style="font-size:11px">定「今日完成」是文本还是选条</span></span><span class="st hot"><i></i>今天到期</span></div>
+								<div class="row"><span class="tm" style="width:auto;font-size:12px;font-weight:500">metric-core</span><span class="tx"><span style="font-size:11px">还没有项目卡，建议过期</span></span><span class="st gray">未知</span></div>
+								<div class="row"><span class="tm" style="width:auto;font-size:12px;font-weight:500">hongyang</span><span class="tx"><span style="font-size:11px">未填写目标</span></span><span class="st gray">3 天</span></div>
+								<div class="row"><span class="tm" style="width:auto;font-size:12px;font-weight:500">ai-chatbot</span><span class="tx"><span style="font-size:11px">整理三段对话成评测集</span></span><span class="st gray">7 天</span></div>
+							</div>
+							<div class="panel">
+								<div class="ph"><b>定时任务</b><span class="cnt">4 个</span><span class="more">全部 ›</span></div>
+								<div class="row"><span class="tm num">08:30</span><span class="tx"><b>早间汇总</b><span>每天 · 已发 2 条</span></span><span class="st"><i></i>正常</span></div>
+								<div class="row"><span class="tm num">22:30</span><span class="tx"><b>项目 digest</b><span>每天 · 5 个项目</span></span><span class="st"><i></i>昨天</span></div>
+								<div class="row"><span class="tm num">09:00</span><span class="tx"><b>依赖巡检</b><span>每 6 小时</span></span><span class="st gray"><i></i>无变化</span></div>
+								<div class="row"><span class="tm num">18:00</span><span class="tx"><b>周报</b><span>每周五</span></span><span class="st gray"><i></i>5 天后</span></div>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!-- ========== 信封 ========== -->
+	<h2 class="section">信封</h2>
+	<p class="sub">
+		收件箱不占版面。默认只是右上角一枚 32px 的圆形按钮，有内容时带红色计数；
+		点开是一张 356px 的白色浮层，每条一行标题、一行来源、一行操作，底部一条细进度线表示剩余时间。
+	</p>
+	<div class="popstage">
+		<div class="pbar"><span>智能工作台</span><span class="grow"></span><span>11 月 30 日 09:24</span><span class="env open"><svg width="16" height="13" viewBox="0 0 18 14" fill="none" aria-hidden="true"><rect x="0.7" y="0.7" width="16.6" height="12.6" rx="2.2" stroke="currentColor" stroke-width="1.25"/><path d="M1.6 2.8 9 7.9l7.4-5.1" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg><span class="badge">3</span></span></div>
+		<div class="pop">
+			<div class="hd"><b>等你答复</b><span class="c">3</span><span class="grow"></span><span class="s">按到期</span></div>
+			<div class="it">
+				<div class="t1"><span class="dot"></span><span class="who">pi · 重构会话索引</span><span class="cd">3:12</span></div>
+				<div class="t2">运行 <code>npm run check</code></div>
+				<div class="acts"><span class="btn blue tiny">允许一次</span><span class="btn gray tiny">本会话</span><span class="btn gray tiny">始终</span><span class="grow"></span><span class="btn gray tiny">拒绝</span></div>
+				<span class="prog" style="width:36%"></span>
+			</div>
+			<div class="it">
+				<div class="t1"><span class="dot"></span><span class="who">milo · 日报表单字段</span><span class="cd">4:40</span></div>
+				<div class="t2">写入 <code>docs/report.md</code></div>
+				<div class="acts"><span class="btn blue tiny">允许一次</span><span class="btn gray tiny">本会话</span><span class="btn gray tiny">始终</span><span class="grow"></span><span class="btn gray tiny">拒绝</span></div>
+				<span class="prog" style="width:12%"></span>
+			</div>
+			<div class="it">
+				<div class="t1"><span class="dot q"></span><span class="who">metric-core · 指标口径</span><span class="cd calm">3 个选项</span></div>
+				<div class="t2">D1 的日值取平均还是累计？</div>
+				<div class="acts"><span class="btn gray tiny">累计</span><span class="btn gray tiny">瞬时平均</span><span class="btn gray tiny">先不定</span><span class="grow"></span><span class="btn2">补充说明</span></div>
+			</div>
+			<div class="ft"><span>飞书里也能答，先答生效</span><span class="grow"></span><span class="s">完整列表</span></div>
+		</div>
+		<div class="popempty" style="margin-top:12px">
+			<div class="ok"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 8.4 6.4 11.6 12.8 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+			<b>没有等你的事</b>
+			<p>两条审批都已答完。下一次汇总在 18:30。<br>有需要你处理的，会推到这里和飞书。</p>
+		</div>
+	</div>
+
+	<!-- ========== 状态 ========== -->
+	<h2 class="section">两种常见状态</h2>
+	<div class="grid2">
+		<div class="box">
+			<h4>空</h4>
+			<p class="note">没有项目时不铺六个空卡，只留一句邀请和两个动作。</p>
+			<div class="blank">
+				<b>还没有项目。</b>
+				<p>工作台不猜进度。给它目录，它按仓库现状各起草一句目标，你确认后才写入。</p>
+				<div class="acts"><span class="btn blue tiny">添加项目</span><span class="btn gray tiny">起草目标</span></div>
+			</div>
+		</div>
+		<div class="box">
+			<h4>读取中</h4>
+			<p class="note">板子是文件，首屏一次读取；骨架按最终版式占位，不跳动。</p>
+			<div class="skel">
+				<div class="l" style="width:40%"></div>
+				<div class="l" style="width:64%"></div>
+				<div class="row"><div></div><div></div><div></div></div>
+				<div class="l" style="width:48%"></div>
+			</div>
+		</div>
+	</div>
+
+	<!-- ========== 规范 ========== -->
+	<h2 class="section">材质与字阶</h2>
+	<p class="sub">模仿的不是苹果的某一屏，是它的规则：层级靠字重与灰度，深度靠一层很浅的阴影，颜色只用来表达状态。</p>
+	<div class="grid2">
+		<div class="box">
+			<div class="typescale">
+				<div class="r"><span class="lbl">标题 32 / 640</span><span style="font-size:30px;font-weight:640;letter-spacing:-0.032em;line-height:1.1">两件事等你。</span></div>
+				<div class="r"><span class="lbl">卡片 13.5 / 620</span><span style="font-size:13.5px;font-weight:620;letter-spacing:-0.012em">跨会话收件箱</span></div>
+				<div class="r"><span class="lbl">正文 12.5 / 400</span><span style="font-size:12.5px;line-height:19px;color:var(--ink-2)">跑一次带 board 的真实会话，确认注入生效。</span></div>
+				<div class="r"><span class="lbl">标签 11 / 550</span><span style="font-size:11px;font-weight:550;color:var(--ink-3)">等你答复 · 进行中 · 定时任务</span></div>
+				<div class="r" style="box-shadow:none"><span class="lbl">数字 24 / 640</span><span class="num" style="font-size:24px;font-weight:640;letter-spacing:-0.03em">3 · 18:30 · 3:12</span></div>
+			</div>
+		</div>
+		<div class="box">
+			<table>
+				<thead><tr><th style="width:88px">要素</th><th>取值</th></tr></thead>
+				<tbody>
+					<tr><td class="dim">底</td><td class="m">#F2F2F4（分组底）</td></tr>
+					<tr><td class="dim">卡</td><td class="m">#FFF · 半径 16</td></tr>
+					<tr><td class="dim">阴影</td><td class="m">0.5px 描边 + 浅投影</td></tr>
+					<tr><td class="dim">分割</td><td class="m">内阴影 0.5px，不用边框</td></tr>
+					<tr><td class="dim">强调</td><td class="m">#0071E3 主按钮与链接</td></tr>
+					<tr><td class="dim">状态</td><td class="m">绿 #248A3D · 橙 #B25000 · 红 #D70015</td></tr>
+					<tr><td class="dim">深色卡</td><td class="m">#1C1C1E → #3A3A3C，一屏一块</td></tr>
+					<tr><td class="dim">动效</td><td class="m">弹簧 0.32 0.72 0 1 · 180ms</td></tr>
+				</tbody>
+			</table>
+			<div class="swatches">
+				<div class="sw"><i style="background:#f2f2f4"></i><span><b>底</b>#F2F2F4</span></div>
+				<div class="sw"><i style="background:#fff"></i><span><b>卡</b>#FFFFFF</span></div>
+				<div class="sw"><i style="background:#0071e3"></i><span><b>蓝</b>#0071E3</span></div>
+				<div class="sw"><i style="background:#248a3d"></i><span><b>绿</b>#248A3D</span></div>
+				<div class="sw"><i style="background:#ff9500"></i><span><b>橙</b>#FF9500</span></div>
+				<div class="sw"><i style="background:#d70015"></i><span><b>红</b>#D70015</span></div>
+			</div>
+		</div>
+	</div>
+
+	<h2 class="section">选哪版</h2>
+	<table>
+		<thead><tr><th style="width:170px">问题</th><th>一 · 驾驶舱</th><th>二 · 焦点</th></tr></thead>
+		<tbody>
+			<tr><td class="dim">打开时先看到</td><td>今天 + 五个项目 + 排程 + 等你答复</td><td>正在发生的那一件</td></tr>
+			<tr><td class="dim">项目变多</td><td>网格换行，一行三张始终可读</td><td>列表一行一项</td></tr>
+			<tr><td class="dim">定时任务</td><td>独立卡片，时刻可扫</td><td>一张小卡 + 一行列表</td></tr>
+			<tr><td class="dim">日常使用</td><td><strong>默认页</strong></td><td class="dim">只推进一个项目时切换</td></tr>
+		</tbody>
+	</table>
+</div>
+</body>
+</html>

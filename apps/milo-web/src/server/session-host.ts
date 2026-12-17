@@ -32,6 +32,7 @@ import {
 import type { BrowserContextPayload } from "agent-browser";
 import type {
 	CreateProviderRequest,
+	HostEvent,
 	ModelEdit,
 	ModelProviderPatch,
 	ModelSettingsResponse,
@@ -49,9 +50,14 @@ import type {
 	Usage,
 } from "../contract/api.ts";
 import type { UiArtifact } from "../contract/artifacts.ts";
-import type { UiEvent, UiMessage, UiTool } from "../contract/events.ts";
+import type { UiEvent, UiMessage, UiTask, UiTool } from "../contract/events.ts";
+import { readableTitle } from "../contract/session-title.ts";
+import type { WorkbenchInput } from "../contract/workbench.ts";
 import type { AutomationRunContext } from "./tools/automation.ts";
-import { ApprovalBroker, type ApprovalDecision } from "./approvals.ts";
+import { APPROVAL_TIMEOUT_MS, ApprovalBroker, type ApprovalDecision } from "./approvals.ts";
+import { projectTask } from "./tasks/project.ts";
+import { TaskStore } from "./tasks/store.ts";
+import { summarizeArgs } from "./workbench-board.ts";
 import {
 	addImportedModel,
 	applyModelEdit,
@@ -89,14 +95,6 @@ type KernelModel = {
 	/** Modalities the model accepts, for example `["text", "image"]`. */
 	input: readonly string[];
 };
-
-export type HostEvent =
-	| { kind: "sessions_changed" }
-	| { kind: "session_status"; id: string; running: boolean }
-	| { kind: "session_deleted"; id: string }
-	| { kind: "automation_changed"; reason: "created" | "updated" | "deleted" | "run" | "scheduler" }
-	/** MCP servers changed on disk: the settings page and other tabs refetch. */
-	| { kind: "mcp_changed" };
 
 type Subscriber = (event: UiEvent, seq: number) => void;
 
@@ -176,7 +174,7 @@ function projectHistory(sessionManager: SessionManager): {
 }
 
 function titleOf(info: SessionInfo): string {
-	return info.name?.trim() || info.firstMessage.trim().slice(0, 120) || "新会话";
+	return readableTitle(info.name?.trim() || info.firstMessage, "新会话");
 }
 
 function toSummary(model: KernelModel, available: boolean) {
@@ -391,7 +389,7 @@ export class HostedSession {
 	}
 
 	title(): string {
-		return this.#name?.trim() || firstUserText(this.#messages)?.slice(0, 120) || "新会话";
+		return readableTitle(this.#name?.trim() || firstUserText(this.#messages) || "", "新会话");
 	}
 
 	async initialize(): Promise<void> {
@@ -796,6 +794,8 @@ export class SessionHost {
 	#indexing: Promise<void> | null = null;
 	/** Bumped on every invalidation so an older scan cannot install its result. */
 	#indexVersion = 0;
+	/** Replayed task contracts by session id, keyed by the file's mtime. */
+	#taskCache = new Map<string, { modified: number; task: UiTask | null }>();
 	/** Run metadata waiting for the session's extensions to be built, keyed by session id. */
 	#runContexts = new Map<string, AutomationRunContext>();
 	#sweep: ReturnType<typeof setInterval> | null = null;
@@ -839,6 +839,71 @@ export class SessionHost {
 
 	get currentId(): string | null {
 		return this.#currentId;
+	}
+
+	/**
+	 * Every tool approval waiting in a loaded session, soonest deadline first.
+	 * Approvals live in memory, so a session this process does not host has none.
+	 */
+	pendingInputs(): WorkbenchInput[] {
+		const approvals: Extract<WorkbenchInput, { kind: "approval" }>[] = [];
+		for (const hosted of this.#sessions.values()) {
+			if (hosted.disposed) continue;
+			const projectPath = this.#projectPathFor(hosted.cwd);
+			for (const approval of hosted.broker.pending()) {
+				approvals.push({
+					kind: "approval",
+					id: approval.id,
+					sessionId: hosted.id,
+					projectPath,
+					projectName: this.#projectName(projectPath),
+					sessionTitle: hosted.title(),
+					toolName: approval.toolName,
+					argsText: summarizeArgs(approval.args),
+					createdAt: approval.createdAt,
+					deadlineAt: approval.createdAt + APPROVAL_TIMEOUT_MS,
+				});
+			}
+		}
+		return approvals.sort((left, right) => left.deadlineAt - right.deadlineAt);
+	}
+
+	/** Answer one request by id; the session that asked owns the decision. */
+	decideInput(id: string, decision: ApprovalDecision): boolean {
+		for (const hosted of this.#sessions.values()) {
+			if (hosted.broker.has(id)) return hosted.decideApproval(id, decision);
+		}
+		return false;
+	}
+
+	/**
+	 * The task contract of one session: the live view when it is loaded, else a
+	 * replay of its file, cached by mtime so a board refresh costs a stat rather
+	 * than a parse.
+	 */
+	async taskOf(id: string): Promise<UiTask | null> {
+		const hosted = this.#sessions.get(id);
+		if (hosted && !hosted.disposed) return hosted.tasks.task;
+		await this.#refreshIndex();
+		const info = this.#index?.entries.get(id);
+		if (!info) return null;
+		const modified = info.modified.getTime();
+		const cached = this.#taskCache.get(id);
+		if (cached && cached.modified === modified) return cached.task;
+		let task: UiTask | null = null;
+		try {
+			const store = new TaskStore();
+			store.replay(SessionManager.open(info.path).getBranch());
+			task = projectTask(store.state);
+		} catch {
+			// A file being written, or already rotated, is not an error here: the board
+			// simply has no contract for that session.
+			task = null;
+		}
+		// Bounded so a long-running process does not keep every replay in memory.
+		if (this.#taskCache.size > 200) this.#taskCache.clear();
+		this.#taskCache.set(id, { modified, task });
+		return task;
 	}
 
 	trustDecision(cwd: string): boolean | null {
@@ -1009,6 +1074,18 @@ export class SessionHost {
 		} finally {
 			this.#runContexts.delete(id);
 		}
+	}
+
+	/**
+	 * Create a session for something outside the page — a Feishu chat. It joins the
+	 * session list like any other and keeps its tool allowlist, but it must not
+	 * become the page's current session: the user may be reading another one.
+	 */
+	async createRemote(cwd: string): Promise<HostedSession> {
+		const hosted = await this.#host(SessionManager.create(cwd));
+		this.#projects.touch(cwd);
+		this.broadcastGlobal({ kind: "sessions_changed" });
+		return hosted;
 	}
 
 	async ensure(id: string): Promise<HostedSession> {
@@ -1582,6 +1659,11 @@ export class SessionHost {
 		return this.#projects.find(cwd)?.path ?? cwd;
 	}
 
+	/** The registry's name for a path; a directory added by hand still reads as something. */
+	#projectName(path: string): string {
+		return this.#projects.find(path)?.name ?? basename(path);
+	}
+
 	#requireProject(path: string): { path: string } {
 		const project = this.#projects.find(path);
 		if (!project) throw new Error(`未添加的工作空间：${path}`);
@@ -1609,8 +1691,12 @@ export class SessionHost {
 				onAsk: (request) => {
 					hosted?.broadcast({ kind: "approval", approval: request });
 					this.broadcastGlobal({ kind: "sessions_changed" });
+					this.broadcastGlobal({ kind: "pending_input_changed", sessionId: id });
 				},
-				onResolved: (approvalId) => hosted?.broadcast({ kind: "approval_resolved", id: approvalId }),
+				onResolved: (approvalId) => {
+					hosted?.broadcast({ kind: "approval_resolved", id: approvalId });
+					this.broadcastGlobal({ kind: "pending_input_changed", sessionId: id });
+				},
 			},
 			manager.getCwd(),
 			undefined,

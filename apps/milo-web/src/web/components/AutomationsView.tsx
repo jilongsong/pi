@@ -13,6 +13,7 @@ import { describeSchedule } from "../../server/schedule.ts";
 import { fetchAutomationRuns, fetchAutomations } from "../api.ts";
 import { defaultDraft, describeNext, type PlanDraft } from "../lib/plan.ts";
 import { cn } from "../lib/utils.ts";
+import { failureText } from "../lib/failure.ts";
 import { useStore } from "../store.ts";
 import { AutomationForm, type FormSeed } from "./AutomationForm.tsx";
 import { AutomationRuns } from "./AutomationRuns.tsx";
@@ -185,7 +186,7 @@ export function AutomationsView({ onOpenSession }: { onOpenSession: (sessionId: 
 			setData(await fetchAutomations());
 			setError(null);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setLoading(false);
 		}

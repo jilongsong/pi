@@ -32,6 +32,12 @@ export const uiBlockSchema = z.discriminatedUnion("type", [
 		toolCallId: z.string(),
 		isError: z.boolean(),
 		text: z.string(),
+		/**
+		 * Images the tool returned (a screenshot, a chart). Same shape as a user
+		 * message's images: bytes for the turn that just streamed, a transcript
+		 * reference after a reload, so a snapshot never carries base64.
+		 */
+		images: z.array(uiImageSchema),
 		/** Unified diff when the tool changed a file; absent for other tools. */
 		patch: z.string().optional(),
 	}),

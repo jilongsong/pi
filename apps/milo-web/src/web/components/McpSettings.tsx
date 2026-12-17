@@ -34,6 +34,7 @@ import {
 	updateMcpServer,
 } from "../api.ts";
 import { cn } from "../lib/utils.ts";
+import { failureText } from "../lib/failure.ts";
 import { useStore } from "../store.ts";
 import { Button } from "../ui/components/button.tsx";
 import { Input } from "../ui/components/input.tsx";
@@ -206,7 +207,7 @@ export function McpSettings({ active }: { active: boolean }) {
 			setError(null);
 		} catch (cause) {
 			if (version.current !== token) return;
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		}
 	};
 
@@ -246,7 +247,7 @@ export function McpSettings({ active }: { active: boolean }) {
 			// list arrives a moment after the reload returns.
 			await refreshTools();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		}
 	};
 
@@ -284,7 +285,7 @@ export function McpSettings({ active }: { active: boolean }) {
 			setProbe((current) => Object.fromEntries(Object.entries(current).filter(([name]) => name !== savedName)));
 			await applyToSessions();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setSaving(false);
 		}
@@ -295,7 +296,7 @@ export function McpSettings({ active }: { active: boolean }) {
 			setData(await updateMcpServer(server.name, { enabled }));
 			void applyToSessions();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		}
 	};
 
@@ -306,7 +307,7 @@ export function McpSettings({ active }: { active: boolean }) {
 			const result = await testMcpServer(server.name);
 			setProbe((current) => ({ ...current, [server.name]: result }));
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setTesting(null);
 		}
@@ -322,7 +323,7 @@ export function McpSettings({ active }: { active: boolean }) {
 			setData(await removeMcpServer(server.name));
 			void applyToSessions();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		}
 	};
 
@@ -830,7 +831,7 @@ function useLogin(active: boolean) {
 			if (response.authorizationUrl) setUrl(response.authorizationUrl);
 		} catch (cause) {
 			setStatus("failed");
-			setMessage(cause instanceof Error ? cause.message : String(cause));
+			setMessage(failureText(cause));
 		}
 	};
 
@@ -840,7 +841,7 @@ function useLogin(active: boolean) {
 			await submitMcpRedirect(id, redirect.trim());
 			setRedirect("");
 		} catch (cause) {
-			setMessage(cause instanceof Error ? cause.message : String(cause));
+			setMessage(failureText(cause));
 		}
 	};
 

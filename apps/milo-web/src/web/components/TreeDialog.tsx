@@ -43,7 +43,7 @@ export function TreeDialog({ open, onOpenChange }: { open: boolean; onOpenChange
 			.then((response) => {
 				if (!cancelled) setNodes(response.nodes);
 			})
-			.catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+			.catch((cause: unknown) => setError(cause));
 		return () => {
 			cancelled = true;
 		};
@@ -65,7 +65,7 @@ export function TreeDialog({ open, onOpenChange }: { open: boolean; onOpenChange
 			loadCurrent(await navigateTree(sessionId, node.id, summarize));
 			onOpenChange(false);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		} finally {
 			setBusy(false);
 		}

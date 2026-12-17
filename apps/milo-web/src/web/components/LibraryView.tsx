@@ -7,10 +7,11 @@
 import { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/components/tabs.tsx";
 import { ExtensionsView } from "./ExtensionsView.tsx";
+import { ConnectorsView } from "./ConnectorsView.tsx";
 import { McpSettings } from "./McpSettings.tsx";
 import { SkillsView } from "./SkillsView.tsx";
 
-type LibraryTab = "mcp" | "skills" | "extensions";
+type LibraryTab = "mcp" | "skills" | "extensions" | "connectors";
 
 export function LibraryView() {
 	const [tab, setTab] = useState<LibraryTab>("mcp");
@@ -26,6 +27,7 @@ export function LibraryView() {
 					<TabsTrigger value="mcp">MCP 服务器</TabsTrigger>
 					<TabsTrigger value="skills">技能</TabsTrigger>
 					<TabsTrigger value="extensions">插件</TabsTrigger>
+					<TabsTrigger value="connectors">连接器</TabsTrigger>
 				</TabsList>
 			</div>
 			<TabsContent value="mcp" className="mt-0 min-h-0 flex-1 overflow-y-auto">
@@ -41,6 +43,11 @@ export function LibraryView() {
 			<TabsContent value="extensions" className="mt-0 min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto w-full max-w-[840px] px-6 py-5">
 					<ExtensionsView active={tab === "extensions"} />
+				</div>
+			</TabsContent>
+			<TabsContent value="connectors" className="mt-0 min-h-0 flex-1 overflow-y-auto">
+				<div className="mx-auto w-full max-w-[840px] px-6 py-5">
+					<ConnectorsView active={tab === "connectors"} />
 				</div>
 			</TabsContent>
 		</Tabs>

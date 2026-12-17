@@ -48,7 +48,7 @@ export function SessionMenu({ session, className }: { session: SessionSummary; c
 		try {
 			loadCurrent(await compactSession(session.id));
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		} finally {
 			setCompacting(false);
 		}

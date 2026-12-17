@@ -87,7 +87,7 @@ const runningSeed = [
 		role: "toolResult" as const,
 		createdAt: now - 900,
 		blocks: [
-			{ type: "toolResult" as const, toolCallId: "t7", isError: false, text: "Wrote 4 lines to src/web/components/Markdown.tsx." },
+			{ type: "toolResult" as const, images: [], toolCallId: "t7", isError: false, text: "Wrote 4 lines to src/web/components/Markdown.tsx." },
 		],
 	},
 ];

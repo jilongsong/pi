@@ -14,10 +14,13 @@ import {
 	openSession,
 } from "./api.ts";
 import { Workspace } from "./components/Workspace.tsx";
+import { describeFailure, isMissingSession } from "./lib/failure.ts";
 import { useStore } from "./store.ts";
 
-function describe(cause: unknown): string {
-	return cause instanceof Error ? cause.message : String(cause);
+function wait(ms: number): Promise<void> {
+	return new Promise((resolve) => {
+		window.setTimeout(resolve, ms);
+	});
 }
 
 export function App() {
@@ -32,6 +35,10 @@ export function App() {
 	const setCurrentId = useStore((state) => state.setCurrentId);
 	const bumpAutomations = useStore((state) => state.bumpAutomations);
 	const bumpMcp = useStore((state) => state.bumpMcp);
+	const bumpWorkbench = useStore((state) => state.bumpWorkbench);
+
+	const bootstrapNonce = useStore((state) => state.bootstrapNonce);
+	const streamNonce = useStore((state) => state.streamNonce);
 
 	const currentId = useRef<string | null>(null);
 	currentId.current = sessionId || null;
@@ -67,36 +74,65 @@ export function App() {
 		load(snapshot);
 	}, [load]);
 
+	// One failure path for everything that loads session content. A session the
+	// server no longer knows cannot be recovered by retrying it; the most recent
+	// one is the only screen that still makes sense.
+	const recover = useCallback(
+		(cause: unknown): void => {
+			if (isMissingSession(cause)) {
+				void openMostRecent().catch((next: unknown) => setError(next));
+				return;
+			}
+			setError(cause);
+		},
+		[openMostRecent, setError],
+	);
+
+	const bootstrap = useCallback(async (): Promise<void> => {
+		const [list, projects] = await Promise.all([fetchSessions(), fetchProjects()]);
+		setSessions(list.sessions);
+		setProjects(projects);
+		const target = list.currentId ?? list.sessions[0]?.id;
+		if (target) {
+			const snapshot = await openSession(target);
+			load(snapshot);
+			setCurrentId(snapshot.id);
+			setError(null);
+			return;
+		}
+		const created = await createSession();
+		load(created);
+		setCurrentId(created.id);
+		setError(null);
+	}, [load, setCurrentId, setError, setSessions, setProjects]);
+
 	// First paint: list, then the last session or a new one. The session stream
 	// below also sends a snapshot; this covers a stream that never connects.
+	// A backend that is starting or restarting answers 502/503 for a few seconds,
+	// so the first attempt retries quietly before it is allowed to reach the page.
 	useEffect(() => {
 		let cancelled = false;
 		void (async () => {
-			try {
-				const [list, projects] = await Promise.all([fetchSessions(), fetchProjects()]);
-				if (cancelled) return;
-				setSessions(list.sessions);
-				setProjects(projects);
-				const target = list.currentId ?? list.sessions[0]?.id;
-				if (target) {
-					const snapshot = await openSession(target);
+			for (let attempt = 0; !cancelled; attempt += 1) {
+				try {
+					await bootstrap();
+					return;
+				} catch (cause) {
 					if (cancelled) return;
-					load(snapshot);
-					setCurrentId(snapshot.id);
-				} else {
-					const created = await createSession();
-					if (cancelled) return;
-					load(created);
-					setCurrentId(created.id);
+					const failure = describeFailure(cause);
+					if (attempt < 5 && failure.retryable) {
+						await wait(600 + attempt * 600);
+						continue;
+					}
+					setError(cause);
+					return;
 				}
-			} catch (cause) {
-				if (!cancelled) setError(describe(cause));
 			}
 		})();
 		return () => {
 			cancelled = true;
 		};
-	}, [load, setCurrentId, setError, setSessions, setProjects]);
+	}, [bootstrap, bootstrapNonce, setError]);
 
 	// One stream for the selected session. EventSource reconnects with the last
 	// event id automatically; the server sends a full snapshot on every connect.
@@ -156,7 +192,7 @@ export function App() {
 				pending = [];
 				if (frame) cancelAnimationFrame(frame);
 				frame = 0;
-				void refreshCurrent().catch((cause: unknown) => setError(describe(cause)));
+				void refreshCurrent().catch(recover);
 				void refreshList().catch(() => undefined);
 				return;
 			}
@@ -167,19 +203,43 @@ export function App() {
 			apply(payload.event, payload.seq);
 		});
 		source.onopen = () => setConnection("open");
-		source.onerror = () => setConnection("connecting");
+		// EventSource retries by itself, so an error is usually "reconnecting".
+		// A session that was deleted never answers; one probe tells the two apart.
+		let probe: number | null = null;
+		source.onerror = () => {
+			setConnection("connecting");
+			if (probe !== null) return;
+			probe = window.setTimeout(() => {
+				probe = null;
+				void fetchSnapshot(sessionId).catch(recover);
+			}, 2000);
+		};
 
 		void fetchModels(sessionId)
 			.then((response) => {
 				if (useStore.getState().sessionId === sessionId) setModels(response);
 			})
-			.catch((cause: unknown) => setError(describe(cause)));
+			.catch((cause: unknown) => {
+				if (isMissingSession(cause)) recover(cause);
+			});
 
 		return () => {
 			source.close();
 			if (frame) cancelAnimationFrame(frame);
+			if (probe !== null) window.clearTimeout(probe);
 		};
-	}, [apply, load, refreshCurrent, refreshList, sessionId, setConnection, setError, setModels]);
+	}, [
+		apply,
+		load,
+		recover,
+		refreshCurrent,
+		refreshList,
+		sessionId,
+		setConnection,
+		setError,
+		setModels,
+		streamNonce,
+	]);
 
 	// Sidebar and run badges. A deleted current session is replaced by the most
 	// recent remaining one, or by a fresh session when none is left.
@@ -189,16 +249,22 @@ export function App() {
 			const payload = JSON.parse((event as MessageEvent<string>).data) as HostEvent;
 			if (payload.kind === "automation_changed") {
 				bumpAutomations();
+				bumpWorkbench();
 				return;
 			}
 			if (payload.kind === "mcp_changed") {
 				bumpMcp();
 				return;
 			}
-			if (payload.kind === "session_deleted" && payload.id === currentId.current) {
-				void openMostRecent().catch((cause: unknown) => setError(describe(cause)));
+			if (payload.kind === "pending_input_changed" || payload.kind === "workbench_changed") {
+				bumpWorkbench();
 				return;
 			}
+			if (payload.kind === "session_deleted" && payload.id === currentId.current) {
+				void openMostRecent().catch((cause: unknown) => setError(cause));
+				return;
+			}
+			if (payload.kind === "sessions_changed" || payload.kind === "session_status") bumpWorkbench();
 			if (listTimer.current !== null) window.clearTimeout(listTimer.current);
 			listTimer.current = window.setTimeout(() => {
 				void refreshList().catch(() => undefined);
@@ -209,7 +275,7 @@ export function App() {
 			source.close();
 			if (listTimer.current !== null) window.clearTimeout(listTimer.current);
 		};
-	}, [bumpAutomations, openMostRecent, refreshList, setError]);
+	}, [bumpAutomations, bumpWorkbench, openMostRecent, refreshList, setError]);
 
 	return <Workspace />;
 }

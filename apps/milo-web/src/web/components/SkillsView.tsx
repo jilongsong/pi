@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SkillDiagnostic, SkillInfo, SkillScope, SkillsResponse } from "../../contract/skills.ts";
 import { fetchSkills, reloadSessions } from "../api.ts";
 import { cn } from "../lib/utils.ts";
+import { failureText } from "../lib/failure.ts";
 import { useStore } from "../store.ts";
 import { Button } from "../ui/components/button.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/components/popover.tsx";
@@ -44,7 +45,7 @@ export function SkillsView({ active }: { active: boolean }) {
 			setError(null);
 		} catch (cause) {
 			if (version.current !== token || !mounted.current) return;
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		}
 	};
 
@@ -64,7 +65,7 @@ export function SkillsView({ active }: { active: boolean }) {
 			}
 			await refresh();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			if (mounted.current) setReloading(false);
 		}

@@ -41,7 +41,7 @@ export function useSessionActions() {
 				setProjects(projects);
 				setError(null);
 			} catch (cause) {
-				setError(cause instanceof Error ? cause.message : String(cause));
+				setError(cause);
 			} finally {
 				setBusy(false);
 			}
@@ -63,7 +63,7 @@ export function useSessionActions() {
 				setProjects(projects);
 				setError(null);
 			} catch (cause) {
-				setError(cause instanceof Error ? cause.message : String(cause));
+				setError(cause);
 			} finally {
 				setBusy(false);
 			}
@@ -82,7 +82,7 @@ export function useSessionActions() {
 				setProjects(projects);
 				setError(null);
 			} catch (cause) {
-				setError(cause instanceof Error ? cause.message : String(cause));
+				setError(cause);
 			} finally {
 				setBusy(false);
 			}

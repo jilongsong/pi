@@ -81,7 +81,13 @@ export function AttachmentButton({
 			<button
 				type="button"
 				aria-label="添加图片"
-				title={disabled ? "当前模型不支持图片输入" : full ? "图片数量已到上限" : "添加图片（也可以粘贴或拖入）"}
+				title={
+					disabled
+						? "当前模型标记为不支持图片输入：系统设置 → 模型 → 编辑该模型 → 勾上「支持图片输入」"
+						: full
+							? "图片数量已到上限"
+							: "添加图片（也可以粘贴或拖入）"
+				}
 				disabled={disabled || full}
 				onClick={() => input.current?.click()}
 				className="grid size-7 shrink-0 place-items-center rounded-[8px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"

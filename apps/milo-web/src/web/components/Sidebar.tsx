@@ -1,7 +1,7 @@
 // The left rail: brand, the primary actions, every project with its sessions,
 // and the settings footer. Groups are collapsible and their expansion survives
 // reloads; the header search filters across all projects at once.
-import { LibraryBig, Plus, Search, Settings, Workflow, X } from "lucide-react";
+import { LayoutDashboard, LibraryBig, Plus, Search, Settings, Workflow, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { SessionSummary } from "../../contract/api.ts";
 import { useSessionActions } from "../lib/useSessionActions.ts";
@@ -68,12 +68,14 @@ export function Sidebar({
 	open,
 	view,
 	onOpenSettings,
+	onOpenWorkbench,
 	onOpenAutomations,
 	onOpenLibrary,
 }: {
 	open: boolean;
-	view: "thread" | "automations" | "library";
+	view: "thread" | "workbench" | "automations" | "library";
 	onOpenSettings: () => void;
+	onOpenWorkbench: () => void;
 	onOpenAutomations: () => void;
 	onOpenLibrary: () => void;
 }) {
@@ -184,6 +186,12 @@ export function Sidebar({
 						disabled={busy}
 						iconClassName="transition-transform duration-300 ease-spring group-hover:rotate-90"
 						onClick={() => createIn()}
+					/>
+					<MenuRow
+						icon={LayoutDashboard}
+						label="工作台"
+						active={view === "workbench"}
+						onClick={onOpenWorkbench}
 					/>
 					<MenuRow
 						icon={Workflow}

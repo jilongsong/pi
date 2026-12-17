@@ -40,6 +40,7 @@ Vite 8 有项目级启动锁。若看到 `Found another Vite dev process for thi
 - 移除项目只把它从侧栏隐藏；目录和会话文件保留，再次添加同一路径就恢复。至少要保留一个工作空间。
 - 打开会话会把它所属的项目标记为最近使用；重启后侧栏恢复上次打开的会话，而不是新建空会话。
 - 路径比较在 Windows 上不区分大小写，`D:\work` 与 `D:/work` 是同一个项目。
+- 会话标题就是第一条消息，但开头的目录路径会被剥掉并折叠空白：`F:\repo\app 分析下这个项目` 显示为「分析下这个项目」；只有路径时退回到目录名。时间列按日历日算，前一天显示「昨天」。
 
 ## 凭据与信任
 
@@ -104,7 +105,7 @@ new SessionHost({
 
 ## 图片与附件
 
-输入条左侧的回形针、粘贴和拖入都能加图片。一条消息最多 10 张，单张 base64 上限 12M 字符，格式限 PNG / JPEG / WebP / GIF，也就是内核能原样交给提供方的那四种。当前模型不收图片时回形针置灰（是否收图来自 `/models` 每个模型的 `images`），但不会拦粘贴。
+输入条左侧的回形针、粘贴和拖入都能加图片。一条消息最多 10 张，单张 base64 上限 12M 字符，格式限 PNG / JPEG / WebP / GIF，也就是内核能原样交给提供方的那四种。当前模型不收图片时回形针置灰（是否收图来自 `/models` 每个模型的 `images`），但不会拦粘贴；要放开就在「系统设置 → 模型 → 编辑模型」里勾上「支持图片输入」，或者换个内置的多模态模型。
 
 图片随 prompt 以 base64 发给内核。内核按模型的 `inputLimits.images.resize` 缩放、必要时转成 PNG，再写进会话 JSONL，所以会话文件会变大，而 resume、fork、导出都自带图片。
 
@@ -122,6 +123,18 @@ new SessionHost({
 - 渲染器：markdown 复用助手正文的组件；表格（csv/tsv）只读、冻结表头、数字右对齐；json/jsonl 先格式化再按代码渲染；代码带行号，长行可折行开关；pdf 交给浏览器内置查看器；html 放 sandbox iframe；docx/pptx 不内置渲染，给摘要和下载；其余二进制只给下载。
 - 文件由 `GET /api/v1/sessions/:id/files?path=` 提供：限制在该会话 cwd 内（realpath 解析后重查，符号链接逃逸也会被拒），带 ETag 与 `no-cache`，`&download=1` 强制下载；超过 32 MB 拒绝。
 - `preview_file` 只 stat 路径并在 transcript 里记一条登记，所以它在审批里算只读工具，不再弹确认。
+- 右侧功能区没有文档时不是空白：它显示这一栏的用途（文档、图片、桌面端浏览器）和自己的关闭按钮。收起面板会保留已打开的文档，工具栏按钮出现一个圆点，再点同一个卡片即可回到原处。
+- 岛屿右上角只有一个面板开关：普通 web 启动时开合功能区，桌面端由它开合内置浏览器。会话工具栏里不再有第二个浏览器按钮。
+
+## 错误与重连
+
+页面不显示 API 路径。请求失败先分类，再决定措辞和能不能重试：
+
+- `502/503/504` 与网络断开显示「本地服务没有响应」，并说明恢复后会自动补回这段会话；启动时这两类失败会静默重试最多 6 次（后端重启通常只需要几秒），耗尽才把错误交到输入条上方。
+- 页面持有会话 `id` 却拿到 `404` 时显示「这个会话已经不在了」，并自动打开最近的会话；其他 `404` 只说没找到。
+- `401/403` 指向凭证问题；`409` 与 `400` 直接显示内核写的中文原因（例如「会话正在运行」）；其余 5xx 允许重试。
+- 输入条上方是一个可关闭的提示卡：标题、可选的一行细节、按需出现的「重试」。重试会重开会话流并重拉快照；还没有会话时重跑首次加载。
+- 会话流断线由 `EventSource` 自己重连，页面在 800ms 后才显示「正在重新连接」，避免快速重连闪一下；同时 2 秒后探一次快照，把「正在重连」和「会话已被删除」区分开。
 
 ## 结构
 
@@ -131,6 +144,8 @@ src/
     api.ts
     artifacts.ts   # 预览文档：kind、文件来源、工具 details 的形状
     events.ts
+    session-title.ts # 会话标题：剥离开头路径、折叠空白、回退与截断
+    suggestions.ts # 空状态建议的响应形状
   server/
     main.ts        # Hono 路由 + 两条 SSE（会话流、全局会话列表流）
     session-host.ts # 每会话一个 runtime：快照、事件投影、生命周期、模型/工具/信任
@@ -139,6 +154,7 @@ src/
     approvals.ts   # tool_call 钩子 → 页面审批 → block/allow 策略
     project.ts     # AgentSessionEvent → UiEvent（含消息 id 与 entryId）
     artifacts.ts   # 扩展名 → 渲染器、工作区路径约束、details → 页面 artifact
+    suggestions.ts # 目录探测：脚本、锁文件、框架、README/AGENTS.md → 空状态建议
     tools/         # 内核扩展的组合层
       index.ts     # 内置 provider（codemode/tool_search/MCP/browser/审批）+ 自定义/MCP provider
       allowlist.ts # 新会话直接声明的内置工具名单与合并规则
@@ -152,6 +168,9 @@ src/
     store.ts       # zustand：消息、工具状态、队列、重试、压缩、审批、用量
     browser-env.d.ts # desktop preload 暴露的 window.agentBrowser 类型
     lib/artifacts.ts   # 预览文档：取字节的 URL、类型标签与徽标
+    lib/failure.ts     # 请求/流错误 → 可读标题、细节与是否可重试
+    lib/highlight.ts   # highlight.js core + 按需语言，输出 token 数据而非 HTML
+    lib/thread-window.ts # 长会话挂载窗口：最近 N 个回合 + 每页展开数
     lib/attachments.ts # 图片附件：读文件、读回历史消息的图片、拼 prompt 载荷
     lib/browser-context.ts # 随 prompt 发送的标签元信息（面板打开时）
     components/
@@ -170,6 +189,7 @@ src/
       Composer.tsx        # 输入条 + 底部功能区（附件/模型/上下文/排队/停止/发送）、审批卡、队列与重试
       Attachments.tsx     # 附件缩略图与回形针按钮，输入条和消息编辑器共用
       ArtifactCards.tsx   # 消息下的预览卡片；图片平铺，其余开面板
+      CodeBlock.tsx       # 代码块：语言标签、复制、高亮 token
       ArtifactPreview.tsx # 右侧面板：按 kind 渲染 md/表格/代码/json/pdf/网页
       ContextMeter.tsx    # 功能区里的上下文用量：当前值、累计用量、估算口径
       AccessControl.tsx   # 功能区的审批模式：需审批 / 完全访问（按工作区持久化）
@@ -221,6 +241,7 @@ src/
 | POST | `/api/v1/sessions/:id/queue/clear` | 清空插话/排队消息 |
 | POST | `/api/v1/sessions/:id/approvals/:approvalId` | `{ decision: "once"\|"session"\|"always"\|"deny" }` |
 | GET | `/api/v1/sessions/:id/tools` | 只读诊断：列出工具与当前 active 状态 |
+| GET | `/api/v1/sessions/:id/suggestions` | 空状态的建议：读该会话目录的 package.json、锁文件、`.git`、README、AGENTS.md 等，返回最多 4 条建议与 4 个徽标 |
 | POST | `/api/v1/sessions/:id/trust` | `{ trusted }`：写入信任决定并重新加载资源 |
 | POST | `/api/v1/sessions/:id/full-access` | `{ enabled }`：按工作区开启/关闭完全访问（跳过所有工具审批），返回快照 |
 | GET | `/api/v1/sessions/:id/models` | `{ current, models[], providers[] }`；每个模型带 `images`，表示能否收图片 |
@@ -250,7 +271,8 @@ src/
 - 历史消息由 `buildSessionProjection()` 重新投影，`entryId` 指向会话文件里的条目；流式消息使用 `m<n>` id，`message_end` 到达时补上 `entryId`。编辑、重新生成、分叉都依赖它。
 - 工具调用状态（运行/成功/失败、实时输出、diff）由 `tool_execution_*` 事件维护；bash 的 partial update 是完整快照，服务端按 `replace` 处理，`bash_execution_update` 才是追加。
 - 模型配置有两个入口：输入条的模型 chip 用于快速切换模型与思考等级；左下角“系统设置 → 模型”是完整的管理器。
-- 模型管理器支持：新建供应商（ID、API 协议、Base URL，写入 models.json）；删除或重置 models.json 里的供应商；覆盖 provider 的显示名称/Base URL/API 协议；保存或更换 API Key；按 provider 搜索模型；新增/编辑/删除模型；修改 `contextWindow`、`maxTokens`、`reasoning`；从提供方 `/models` 拉取模型并选择导入。
+- 模型管理器支持：新建供应商（ID、API 协议、Base URL，写入 models.json）；删除或重置 models.json 里的供应商；覆盖 provider 的显示名称/Base URL/API 协议；保存或更换 API Key；按 provider 搜索模型；新增/编辑/删除模型；修改 `contextWindow`、`maxTokens`、`reasoning`、`images`；从提供方 `/models` 拉取模型并选择导入。
+- `images` 就是内核的 input 模态：勾上写成 `input: ["text","image"]`，取消写回 `["text"]`；自定义模型写进 models.json 的 `models[]`，内置模型写进 `modelOverrides`。自定义供应商的模型默认只有 `["text"]`，所以自建的视觉模型要在这里勾一次，输入条的回形针才会亮。
 - 页面只展示白名单内的内置提供方（当前为 deepseek、anthropic）和 models.json 里定义的自定义供应商；自定义供应商数量不限。
 - 对内置模型修改限制时写入 `models.json` 的 `modelOverrides`，不修改内核生成的模型目录；自定义模型直接写入 provider 的 `models` 数组。写入后刷新 `ModelRuntime`，失败会恢复原文件。
 - API Key 通过 provider 自己的 api-key 登录流程写入 `~/.milo/agent/auth.json`；OAuth 登录仍只支持 CLI。
@@ -263,7 +285,9 @@ src/
 - 工具调用是“一步一行”的日志：中文动词（读取/运行/修改/搜索/查找/列出/调用）、目标、耗时；未知工具与 `mcp__*` 降级为原名加参数摘要。
 - 有输出的步骤可展开，失败行与短 diff 默认展开；输出块可滚动、可复制。
 - diff 来自工具 details 的 `patch`：实时事件与历史会话两条路径都带（历史从 toolResult entry 的 details 重放），超过 400 行截断。
-- 超过 30k 字符的正文退化为纯文本，避免流式重排卡顿。
+- 代码块用 highlight.js 的 core 加 13 种按需语言（ts/js/json/bash/css/html/markdown/yaml/python/go/rust/sql/diff）着色，带语言标签与复制按钮。token 以数据形式渲染，模型给的文本永远不会变成 HTML；未知语言或超过 40k 字符的块回退为纯文本。
+- 工具结果里的图片（截图、图表）在展开后显示为缩略图，点击在新窗口打开原图。实时回合内联字节，重载后的快照只带 `{ entryId, index }`，按同一条 attachments 路由取。
+- 超长会话默认只挂载最近 40 个回合，顶部按 40 个一页展开更早内容；展开时保持与底部的距离，视口里的内容不会跳。
 
 ## 已知限制
 
@@ -278,7 +302,6 @@ src/
 
 1. 斜杠命令：把扩展命令接到页面输入条。
 2. 模型登录：OAuth 的最小流程（API Key 已支持）。
-3. 工具结果的图片预览：截图与 `[图片]` 占位改为缩略图。
-4. 附件里除图片之外的文件（PDF、表格）：内核只收图片，文本类可以先读成文本再送。
-5. 语法高亮与大体量会话的虚拟滚动。
-6. 跨 cwd 的会话列表（`SessionManager.listAll`）与搜索。
+3. 附件里除图片之外的文件（PDF、表格）：内核只收图片，文本类可以先读成文本再送。
+4. 长会话的虚拟滚动：现在按回合分批挂载，滚动仍然交给浏览器布局。
+5. 跨 cwd 的会话列表（`SessionManager.listAll`）与搜索。

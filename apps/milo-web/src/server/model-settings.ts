@@ -127,6 +127,9 @@ function definedPatch(patch: ModelEdit): Record<string, unknown> {
 		const value = patch[key];
 		if (value !== undefined) next[key] = value;
 	}
+	// `images` is the page's word for the kernel's input modality list; a model that
+	// reads images reads text too, so the two states are the whole choice.
+	if (patch.images !== undefined) next.input = patch.images ? ["text", "image"] : ["text"];
 	return next;
 }
 
@@ -215,6 +218,7 @@ export function buildModelSettings(runtime: ModelRuntime, config: RawConfig): Mo
 					contextWindow: model.contextWindow ?? 0,
 					maxTokens: model.maxTokens ?? 0,
 					reasoning: model.reasoning ?? false,
+					images: model.input.includes("image"),
 					source,
 					overridden,
 				};

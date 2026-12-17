@@ -5,7 +5,10 @@
 // MCP calls and tools added later.
 import { Check, ChevronRight, Copy, SquareTerminal } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { UiImage } from "../../contract/events.ts";
+import { imageSource } from "../lib/attachments.ts";
 import { cn } from "../lib/utils.ts";
+import { useStore } from "../store.ts";
 
 export type ToolStep = {
 	id: string;
@@ -17,6 +20,8 @@ export type ToolStep = {
 	output?: string;
 	/** Unified diff for file-changing tools. */
 	patch?: string;
+	/** Images the tool returned: a screenshot, a rendered chart. */
+	images?: UiImage[];
 };
 
 const VERBS: Record<string, string> = {
@@ -136,6 +141,40 @@ function Diff({ patch }: { patch: string }) {
 					… 还有 {lines.length - MAX_DIFF_LINES} 行
 				</div>
 			) : null}
+		</div>
+	);
+}
+
+/**
+ * What a tool returned as pixels: a screenshot is evidence only if it can be
+ * seen. Thumbnails keep the log one line tall until the row is opened; the
+ * original opens in a new tab, where it can be inspected at full size.
+ */
+function ToolImages({ images }: { images: UiImage[] }) {
+	const sessionId = useStore((state) => state.sessionId);
+	return (
+		<div className="mt-1.5 flex flex-wrap gap-2">
+			{images.map((image, index) => {
+				const source = imageSource(sessionId, image);
+				return (
+					<a
+						// Positional by nature: one tool result's image list has no ids.
+						key={index}
+						href={source}
+						target="_blank"
+						rel="noreferrer"
+						title="打开原图"
+						className="block overflow-hidden rounded-[8px] border border-border bg-background transition-opacity hover:opacity-90"
+					>
+						<img
+							src={source}
+							alt={`工具输出图片 ${index + 1}`}
+							loading="lazy"
+							className="h-[92px] w-auto max-w-[220px] object-cover"
+						/>
+					</a>
+				);
+			})}
 		</div>
 	);
 }
@@ -294,9 +333,11 @@ function RollingLine({ text }: { text: string }) {
 	);
 }
 
-function ToolRow({ step }: { step: ToolStep }) {	const failed = step.state === "error";
+function ToolRow({ step }: { step: ToolStep }) {
+	const failed = step.state === "error";
 	const running = step.state === "running";
-	const hasDetail = (step.output?.length ?? 0) > 0 || (step.patch?.length ?? 0) > 0;
+	const hasDetail =
+		(step.output?.length ?? 0) > 0 || (step.patch?.length ?? 0) > 0 || (step.images?.length ?? 0) > 0;
 	// Folded by default, also while running; the row opens on click.
 	const [open, setOpen] = useState(false);
 	const stats = step.patch ? patchStats(step.patch) : null;
@@ -373,6 +414,7 @@ function ToolRow({ step }: { step: ToolStep }) {	const failed = step.state === "
 			<div className="disclose" data-open={open}>
 				<div>
 					<div className="pb-1 pl-5 pr-1">
+						{step.images && step.images.length > 0 ? <ToolImages images={step.images} /> : null}
 						{step.patch ? <Diff patch={step.patch} /> : null}
 						{step.output ? <Output text={step.output} error={failed} /> : null}
 					</div>

@@ -34,6 +34,7 @@ import {
 	type PlanKind,
 	WEEKDAY_NAMES,
 } from "../lib/plan.ts";
+import { failureText } from "../lib/failure.ts";
 import { cn } from "../lib/utils.ts";
 import { Input } from "../ui/components/input.tsx";
 import { Segmented } from "../ui/components/segmented.tsx";
@@ -272,7 +273,7 @@ export function AutomationForm({ automation, seed, header, onSaved, onDeleted, o
 			setDirty(false);
 			onSaved(saved);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setSaving(false);
 		}
@@ -286,7 +287,7 @@ export function AutomationForm({ automation, seed, header, onSaved, onDeleted, o
 			await runAutomationNow(automation.id);
 			onRun();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setStarting(false);
 		}
@@ -318,7 +319,7 @@ export function AutomationForm({ automation, seed, header, onSaved, onDeleted, o
 									aria-label="启用自动化"
 									onCheckedChange={(enabled) => {
 										void updateAutomation(automation.id, { enabled }).then(onSaved).catch((cause: unknown) => {
-											setError(cause instanceof Error ? cause.message : String(cause));
+											setError(failureText(cause));
 										});
 									}}
 								/>
@@ -681,7 +682,7 @@ export function AutomationForm({ automation, seed, header, onSaved, onDeleted, o
 									type="button"
 									onClick={() => {
 										void stopAutomation(automation.id).then(onRun).catch((cause: unknown) => {
-											setError(cause instanceof Error ? cause.message : String(cause));
+											setError(failureText(cause));
 										});
 									}}
 									className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] text-foreground/80 transition-colors hover:bg-secondary hover:text-foreground"

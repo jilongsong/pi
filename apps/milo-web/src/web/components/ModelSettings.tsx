@@ -36,6 +36,7 @@ import {
 import { formatTokenCount, THINKING_LABELS } from "../lib/models.ts";
 import { isAllowedProvider } from "../lib/provider-allowlist.ts";
 import { cn } from "../lib/utils.ts";
+import { failureText } from "../lib/failure.ts";
 import { useStore } from "../store.ts";
 import { Badge } from "../ui/components/badge.tsx";
 import {
@@ -52,6 +53,8 @@ type Draft = {
 	contextWindow: string;
 	maxTokens: string;
 	reasoning: boolean;
+	/** Whether the model takes image input; the composer's attach button follows it. */
+	images: boolean;
 };
 
 const DEFAULT_CONTEXT = "128000";
@@ -84,6 +87,7 @@ function toDraft(model?: ModelSettingsModel): Draft {
 		contextWindow: String(model?.contextWindow ?? DEFAULT_CONTEXT),
 		maxTokens: String(model?.maxTokens ?? DEFAULT_MAX_TOKENS),
 		reasoning: model?.reasoning ?? false,
+		images: model?.images ?? false,
 	};
 }
 
@@ -160,7 +164,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 		try {
 			applySettings(await fetchModelSettings());
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setLoading(false);
 		}
@@ -233,7 +237,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 			setNotice("提供方设置已保存");
 			await refreshModelList();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}
@@ -263,7 +267,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 			setNotice(`已创建提供方 ${id}，接下来保存凭证并添加模型`);
 			await refreshModelList();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}
@@ -286,7 +290,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 			);
 			await refreshModelList();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setConfirmDeleteProvider(false);
 			setBusy(false);
@@ -306,7 +310,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 			setNotice("密钥已保存，模型列表已刷新");
 			await loadSettings();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}
@@ -326,7 +330,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 			}
 			setNotice(`已切换到 ${applied.model.name}`);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}
@@ -339,7 +343,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 		try {
 			loadCurrent(await setThinkingLevel(sessionId, level));
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}
@@ -356,7 +360,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 			setRemote(result);
 			setSelectedRemote(new Set(result.filter((model) => !models.some((entry) => entry.id === model.id)).map((model) => model.id)));
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}
@@ -377,7 +381,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 			setNotice(`已导入 ${response.imported} 个模型${response.skipped > 0 ? `，跳过 ${response.skipped} 个已存在模型` : ""}`);
 			await refreshModelList();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}
@@ -715,6 +719,9 @@ export function ModelSettings({ active }: { active: boolean }) {
 
 			{editor && provider ? (
 				<ModelEditor
+					// A new key per target: the draft is initialised once, so switching
+					// models without remounting would show the previous model's limits.
+					key={editor === "new" ? "new" : editor.id}
 					provider={provider}
 					model={editor === "new" ? undefined : editor}
 					currentModelId={currentProvider === provider.id ? currentModel : undefined}
@@ -874,6 +881,7 @@ export function ModelSettings({ active }: { active: boolean }) {
 										{formatTokenCount(model.maxTokens)} out
 									</span>
 									{model.reasoning ? <Badge variant="neutral">思考</Badge> : null}
+									{model.images ? <Badge variant="neutral">图片</Badge> : null}
 								</button>
 								<button
 									type="button"
@@ -940,10 +948,11 @@ function ModelEditor({
 				contextWindow,
 				maxTokens,
 				reasoning: draft.reasoning,
+				images: draft.images,
 			});
 			onSaved(response, model ? "模型设置已保存" : "模型已添加");
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}
@@ -957,7 +966,7 @@ function ModelEditor({
 			const response = await deleteModelConfig(provider.id, model.id);
 			onSaved(response, model.overridden ? "已重置内置模型覆盖" : "模型已删除");
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}
@@ -1029,15 +1038,29 @@ function ModelEditor({
 					/>
 				</label>
 			</div>
-			<label className="mt-2 flex w-fit items-center gap-1.5 text-[11px] text-muted-foreground">
-				<input
-					type="checkbox"
-					checked={draft.reasoning}
-					onChange={(event) => setDraft((value) => ({ ...value, reasoning: event.target.checked }))}
-					className="size-3.5 accent-[var(--primary)]"
-				/>
-				支持思考
-			</label>
+			<div className="mt-2 flex items-center gap-4">
+				<label className="flex w-fit items-center gap-1.5 text-[11px] text-muted-foreground">
+					<input
+						type="checkbox"
+						checked={draft.reasoning}
+						onChange={(event) => setDraft((value) => ({ ...value, reasoning: event.target.checked }))}
+						className="size-3.5 accent-[var(--primary)]"
+					/>
+					支持思考
+				</label>
+				<label
+					className="flex w-fit items-center gap-1.5 text-[11px] text-muted-foreground"
+					title="勾上后输入条可以贴图；内核按这个标记决定是否把图片发给模型"
+				>
+					<input
+						type="checkbox"
+						checked={draft.images}
+						onChange={(event) => setDraft((value) => ({ ...value, images: event.target.checked }))}
+						className="size-3.5 accent-[var(--primary)]"
+					/>
+					支持图片输入
+				</label>
+			</div>
 			{error ? <div className="mt-2 text-[10.5px] leading-4 text-destructive">{error}</div> : null}
 			<div className="mt-2 flex items-center justify-end gap-1.5">
 				{canDelete ? (

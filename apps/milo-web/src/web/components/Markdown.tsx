@@ -4,6 +4,7 @@
 import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { CodeBlock, readFence } from "./CodeBlock.tsx";
 
 /** Above this, parse cost and DOM churn beat the benefit; show plain text instead. */
 export const MAX_MARKDOWN_LENGTH = 30_000;
@@ -15,6 +16,12 @@ export function safeUrl(url: string): string {
 }
 
 export const markdownComponents: Components = {
+	// A fenced block is not just <pre>: it carries a language and a copy button,
+	// and its content is highlighted before it reaches the DOM.
+	pre({ children }) {
+		const { code, language } = readFence(children);
+		return <CodeBlock code={code} language={language} />;
+	},
 	a({ href, children }) {
 		return (
 			<a href={href} target="_blank" rel="noreferrer noopener">

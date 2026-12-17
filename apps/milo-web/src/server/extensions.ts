@@ -68,22 +68,27 @@ export class Extensions {
 		}
 
 		const byPath = new Map(declarations.resources.map((resource) => [pathKey(resource.path), resource]));
-		const extensions = loaded.extensions.map((extension) => {
-			const kind = kindOf(extension);
-			const declaration = byPath.get(pathKey(extension.path));
-			return {
-				name: nameOf(extension, kind),
-				kind,
-				scope: extension.sourceInfo.scope,
-				source: extension.sourceInfo.source,
-				path: extension.path.startsWith("<") ? "" : extension.path,
-				tools: [...extension.tools.keys()],
-				commands: [...extension.commands.keys()],
-				hidden: extension.hidden === true,
-				enabled: declaration?.enabled ?? true,
-				toggle: toggleFor(kind, extension.sourceInfo.scope, declaration !== undefined),
-			} satisfies ExtensionInfo;
-		});
+		const extensions = loaded.extensions
+			// Milo's own inline extensions (approval, browser, tasks, MCP, …) are how the
+			// app is built, not something the user installed. They carry no switch either,
+			// so a row for them is noise in a library.
+			.filter((extension) => kindOf(extension) !== "host")
+			.map((extension) => {
+				const kind = kindOf(extension);
+				const declaration = byPath.get(pathKey(extension.path));
+				return {
+					name: nameOf(extension, kind),
+					kind,
+					scope: extension.sourceInfo.scope,
+					source: extension.sourceInfo.source,
+					path: extension.path.startsWith("<") ? "" : extension.path,
+					tools: [...extension.tools.keys()],
+					commands: [...extension.commands.keys()],
+					hidden: extension.hidden === true,
+					enabled: declaration?.enabled ?? true,
+					toggle: toggleFor(kind, extension.sourceInfo.scope, declaration !== undefined),
+				} satisfies ExtensionInfo;
+			});
 		extensions.sort((left, right) => {
 			const byKind = EXTENSION_KINDS.indexOf(left.kind) - EXTENSION_KINDS.indexOf(right.kind);
 			return byKind === 0 ? left.name.localeCompare(right.name) : byKind;

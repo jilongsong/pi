@@ -5,8 +5,10 @@ import { Download, ExternalLink, WrapText, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type { UiArtifact } from "../../contract/artifacts.ts";
 import { ARTIFACT_BADGES, ARTIFACT_LABELS, ARTIFACT_TINTS, artifactDownloadUrl, artifactOrigin, artifactUrl, formatBytes } from "../lib/artifacts.ts";
+import { highlightLines, languageFromPath } from "../lib/highlight.ts";
 import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
+import { CodeTokens } from "./CodeBlock.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 /** Text above this many lines is cut with a note; a panel is for reading, not scrolling forever. */
@@ -97,8 +99,11 @@ function TableView({ text, tsv }: { text: string; tsv: boolean }) {
 	);
 }
 
-function CodeView({ text, wrap }: { text: string; wrap: boolean }) {
+function CodeView({ text, wrap, language }: { text: string; wrap: boolean; language: string | null }) {
 	const { lines, truncated } = useMemo(() => splitLines(text), [text]);
+	// Highlighted before the line split: a token may span lines, and tokenizing
+	// per line would lose every comment that wraps.
+	const highlighted = useMemo(() => highlightLines(text, language), [text, language]);
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<pre
@@ -110,7 +115,9 @@ function CodeView({ text, wrap }: { text: string; wrap: boolean }) {
 				{lines.map((line, index) => (
 					<div key={index} className="grid grid-cols-[24px_1fr] gap-2">
 						<span className="select-none text-right text-muted-foreground/50">{index + 1}</span>
-						<span className="min-w-0">{line || " "}</span>
+						<span className="min-w-0">
+							{highlighted ? <CodeTokens tokens={highlighted[index] ?? []} /> : line || " "}
+						</span>
 					</div>
 				))}
 			</pre>
@@ -141,7 +148,7 @@ function JsonView({ text }: { text: string }) {
 			})
 			.join("\n");
 	}, [text]);
-	return <CodeView text={pretty} wrap />;
+	return <CodeView text={pretty} wrap language="json" />;
 }
 
 /** Formats with no in-page renderer: say so, and hand over the file. */
@@ -221,8 +228,9 @@ function Body({ artifact, url, wrap }: { artifact: UiArtifact; url: string; wrap
 		case "json":
 			return <JsonView text={loaded.text} />;
 		default:
-			// code and plain text read the same way; jsonl and unknown text land here too.
-			return <CodeView text={loaded.text} wrap={wrap} />;
+			// code and plain text read the same way; jsonl and unknown text land here
+			// too, and the file's own extension decides whether to highlight it.
+			return <CodeView text={loaded.text} wrap={wrap} language={languageFromPath(artifact.title)} />;
 	}
 }
 

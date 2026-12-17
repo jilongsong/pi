@@ -95,22 +95,22 @@ export const mockMessages: UiMessage[] = [
 		role: "toolResult",
 		createdAt: start + 4000,
 		blocks: [
-			{ type: "toolResult", toolCallId: "t1", isError: false, text: "Thread 组件：680px 主列，消息按 id 渲染。" },
-			{ type: "toolResult", toolCallId: "t2", isError: false, text: "ToolRun：26px 行，点击展开输出。" },
+			{ type: "toolResult", images: [], toolCallId: "t1", isError: false, text: "Thread 组件：680px 主列，消息按 id 渲染。" },
+			{ type: "toolResult", images: [], toolCallId: "t2", isError: false, text: "ToolRun：26px 行，点击展开输出。" },
 			{
-				type: "toolResult",
+				type: "toolResult", images: [],
 				toolCallId: "t3",
 				isError: false,
 				text: "src/web/components/AssistantTurn.tsx:104\nsrc/web/components/UserBubble.tsx:8",
 			},
 			{
-				type: "toolResult",
+				type: "toolResult", images: [],
 				toolCallId: "t4",
 				isError: true,
 				text: "src/web/components/ModelPicker.tsx:61:18 - error TS2307: Cannot find module './model-status' or its corresponding type declarations.",
 			},
 			{
-				type: "toolResult",
+				type: "toolResult", images: [],
 				toolCallId: "t5",
 				isError: false,
 				text: "Applied 1 edit to src/web/components/ModelPicker.tsx.",
@@ -151,6 +151,7 @@ export const mockMessages: UiMessage[] = [
 			{ type: "toolCall", id: "t9", name: "preview_file", args: { path: "reports/指标明细.csv" } },
 			{ type: "toolCall", id: "t10", name: "preview_file", args: { path: "reports/验收记录.pdf" } },
 			{ type: "toolCall", id: "t11", name: "preview_file", args: { path: "src/web/components/Attachments.tsx" } },
+			{ type: "toolCall", id: "t12", name: "browser_screenshot", args: { tabId: 1 } },
 		],
 	},
 	{
@@ -159,17 +160,24 @@ export const mockMessages: UiMessage[] = [
 		createdAt: start + 30_000,
 		blocks: [
 			{
-				type: "toolResult",
+				type: "toolResult", images: [],
 				toolCallId: "t6",
 				isError: false,
 				text: "vite v8.4.2 building client environment for production...\n✓ 2301 modules transformed.\ndist/assets/index-DXOsVqvd.js   368.72 kB │ gzip: 117.92 kB\n✓ built in 459ms",
 			},
 			{
-				type: "toolResult",
+				type: "toolResult", images: [],
 				toolCallId: "t7",
 				isError: false,
 				text: "Wrote 4 lines to src/web/components/Markdown.tsx.",
 				patch: WRITE_PATCH,
+			},
+			{
+				type: "toolResult",
+				toolCallId: "t12",
+				isError: false,
+				text: "Screenshot captured (1280×800).",
+				images: [{ source: "inline", mimeType: "image/png", data: MOCK_IMAGE }],
 			},
 		],
 	},
@@ -193,6 +201,7 @@ export const mockTools: Record<string, UiTool> = {
 	t9: { toolCallId: "t9", toolName: "preview_file", state: "ok", startedAt: start + 24_100, durationMs: 5 },
 	t10: { toolCallId: "t10", toolName: "preview_file", state: "ok", startedAt: start + 24_200, durationMs: 7 },
 	t11: { toolCallId: "t11", toolName: "preview_file", state: "ok", startedAt: start + 24_300, durationMs: 4 },
+	t12: { toolCallId: "t12", toolName: "browser_screenshot", state: "ok", startedAt: start + 24_400, durationMs: 320 },
 };
 
 /**

@@ -313,6 +313,8 @@ export const modelSettingsModelSchema = z.object({
 	contextWindow: z.number(),
 	maxTokens: z.number(),
 	reasoning: z.boolean(),
+	/** True when the model accepts image input; the composer gates attachments on it. */
+	images: z.boolean(),
 	source: z.enum(["builtin", "custom", "override"]),
 	overridden: z.boolean(),
 });
@@ -361,6 +363,8 @@ export const modelEditSchema = z.object({
 	contextWindow: z.number().int().positive().optional(),
 	maxTokens: z.number().int().positive().optional(),
 	reasoning: z.boolean().optional(),
+	/** Accept image input. Undefined leaves the current modalities alone. */
+	images: z.boolean().optional(),
 });
 export type ModelEdit = z.infer<typeof modelEditSchema>;
 
@@ -451,5 +455,9 @@ export const hostEventSchema = z.discriminatedUnion("kind", [
 	}),
 	/** An MCP server was added, changed, removed, or signed in: refetch the settings page. */
 	z.object({ kind: z.literal("mcp_changed") }),
+	/** A tool approval appeared or was answered: the workbench inbox refetches. */
+	z.object({ kind: z.literal("pending_input_changed"), sessionId: z.string() }),
+	/** A project card or the focus changed for another reason the page cannot infer. */
+	z.object({ kind: z.literal("workbench_changed") }),
 ]);
 export type HostEvent = z.infer<typeof hostEventSchema>;

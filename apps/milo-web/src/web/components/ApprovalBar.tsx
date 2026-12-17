@@ -26,7 +26,7 @@ export function ApprovalBar() {
 		try {
 			await decideApproval(sessionId, current.id, decision);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		}
 	};
 

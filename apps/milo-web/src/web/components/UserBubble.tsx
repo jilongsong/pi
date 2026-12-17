@@ -89,7 +89,7 @@ export function UserBubble({ message, onOpenBranch }: { message: UiMessage; onOp
 			}
 			setEditing(false);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		} finally {
 			setBusy(false);
 		}
@@ -101,7 +101,7 @@ export function UserBubble({ message, onOpenBranch }: { message: UiMessage; onOp
 		try {
 			loadCurrent(await omitMessage(sessionId, entryId));
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		} finally {
 			setBusy(false);
 		}

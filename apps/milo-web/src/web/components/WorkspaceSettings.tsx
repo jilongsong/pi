@@ -26,7 +26,7 @@ export function WorkspaceSettings() {
 			setProjects(await updateProject({ path, makeDefault: true }));
 			setError(null);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		}
 	};
 

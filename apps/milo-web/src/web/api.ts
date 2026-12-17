@@ -17,7 +17,10 @@ import type {
 	McpSettingsResponse,
 } from "../contract/mcp.ts";
 import type { ExtensionToggle, ExtensionsResponse } from "../contract/extensions.ts";
+import type { ConnectorDetail, ConnectorId, ConnectorList } from "../contract/connectors.ts";
 import type { SkillsResponse } from "../contract/skills.ts";
+import type { SuggestionsResponse } from "../contract/suggestions.ts";
+import type { WorkbenchBoard, WorkbenchCardRequest, WorkbenchInputDecision } from "../contract/workbench.ts";
 import type {
 	AddProjectRequest,
 	ApprovalDecision,
@@ -37,9 +40,48 @@ import type {
 	UpdateProjectRequest,
 } from "../contract/api.ts";
 
+/**
+ * A request the page made and the server refused. Carrying the status and the
+ * route separately is what lets the page tell "the backend is restarting" from
+ * "this session is gone" without parsing a message string.
+ */
+export class ApiFailure extends Error {
+	readonly path: string;
+	readonly status: number;
+	/** The server's own explanation, when it sent one. */
+	readonly detail: string;
+
+	constructor(path: string, status: number, detail: string) {
+		super(`${path} ${status}${detail ? ` ${detail}` : ""}`);
+		this.name = "ApiFailure";
+		this.path = path;
+		this.status = status;
+		this.detail = detail;
+	}
+}
+
+/** Error bodies are `{ error }` almost everywhere; anything else is trimmed text. */
+async function readDetail(response: Response): Promise<string> {
+	try {
+		const text = await response.text();
+		try {
+			const body: unknown = JSON.parse(text);
+			if (body && typeof body === "object") {
+				const error = (body as { error?: unknown }).error;
+				if (typeof error === "string") return error;
+			}
+		} catch {
+			// Not JSON: fall through to the raw text.
+		}
+		return text;
+	} catch {
+		return "";
+	}
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
 	const response = await fetch(path, init);
-	if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
+	if (!response.ok) throw new ApiFailure(path, response.status, await readDetail(response));
 	return response;
 }
 
@@ -104,12 +146,32 @@ export async function fetchSnapshot(id: string): Promise<SessionSnapshot> {
 	return (await request(sessionPath(id))).json() as Promise<SessionSnapshot>;
 }
 
+/** The empty state's rows: what this session's directory makes worth trying. */
+export async function fetchSuggestions(id: string): Promise<SuggestionsResponse> {
+	return (await request(sessionPath(id, "/suggestions"))).json() as Promise<SuggestionsResponse>;
+}
+
 export async function fetchSessions(): Promise<SessionsResponse> {
 	return (await request("/api/v1/sessions")).json() as Promise<SessionsResponse>;
 }
 
 export async function fetchProjects(): Promise<ProjectsResponse> {
 	return (await request("/api/v1/projects")).json() as Promise<ProjectsResponse>;
+}
+
+/** The workbench board: every project, every waiting request, every scheduled run. */
+export async function fetchWorkbenchBoard(): Promise<WorkbenchBoard> {
+	return (await request("/api/v1/workbench/board")).json() as Promise<WorkbenchBoard>;
+}
+
+/** Write one project card; the board refetch picks it up. */
+export async function saveWorkbenchCard(input: WorkbenchCardRequest): Promise<void> {
+	await post("/api/v1/workbench/projects", input);
+}
+
+/** Answer one waiting request; the session that asked owns the decision. */
+export async function decideWorkbenchInput(id: string, decision: WorkbenchInputDecision["decision"]): Promise<void> {
+	await post(`/api/v1/inputs/${encodeURIComponent(id)}/decide`, { decision });
 }
 
 /** Add a directory; the server returns the whole registry so counts stay consistent. */
@@ -435,4 +497,38 @@ export async function fetchExtensions(): Promise<ExtensionsResponse> {
 /** Enable or disable one extension; the response is the list as it now resolves. */
 export async function toggleExtension(input: ExtensionToggle): Promise<ExtensionsResponse> {
 	return (await post("/api/v1/extensions/toggle", input)).json() as Promise<ExtensionsResponse>;
+}
+
+/** Every configured connector, for the library's card list. */
+export async function fetchConnectors(): Promise<ConnectorList> {
+	return (await request("/api/v1/connectors")).json() as Promise<ConnectorList>;
+}
+
+/** One connector's own settings and recent activity. */
+export async function fetchConnector(id: ConnectorId): Promise<ConnectorDetail> {
+	return (await request(`/api/v1/connectors/${id}`)).json() as Promise<ConnectorDetail>;
+}
+
+/** Save connector settings; the server validates the patch against the connector's schema. */
+export async function patchConnector(id: ConnectorId, patch: unknown): Promise<ConnectorDetail> {
+	return (await request(`/api/v1/connectors/${id}`, {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(patch),
+	})).json() as Promise<ConnectorDetail>;
+}
+
+/** Turn a connector on or off without touching the rest of its settings. */
+export async function toggleConnector(id: ConnectorId, enabled: boolean): Promise<ConnectorDetail> {
+	return (await post(`/api/v1/connectors/${id}/toggle`, { enabled })).json() as Promise<ConnectorDetail>;
+}
+
+/** Send one test message through a connector, to `target` in that connector's vocabulary. */
+export async function testConnector(id: ConnectorId, target: string): Promise<ConnectorDetail> {
+	return (await post(`/api/v1/connectors/${id}/test`, { target })).json() as Promise<ConnectorDetail>;
+}
+
+/** Where to send the browser so the connector can sign a user in. */
+export async function startConnectorAuthorization(id: ConnectorId): Promise<{ url: string }> {
+	return (await post(`/api/v1/connectors/${id}/oauth/start`)).json() as Promise<{ url: string }>;
 }

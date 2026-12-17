@@ -32,7 +32,7 @@ export function AccessControl() {
 			loadCurrent(await setFullAccess(sessionId, enabled));
 			setConfirming(false);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		} finally {
 			setBusy(false);
 		}

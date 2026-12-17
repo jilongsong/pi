@@ -14,6 +14,7 @@ import type {
 } from "../../contract/extensions.ts";
 import { fetchExtensions, reloadSessions, toggleExtension } from "../api.ts";
 import { cn } from "../lib/utils.ts";
+import { failureText } from "../lib/failure.ts";
 import { useStore } from "../store.ts";
 import { Button } from "../ui/components/button.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/components/popover.tsx";
@@ -60,7 +61,7 @@ export function ExtensionsView({ active }: { active: boolean }) {
 			setError(null);
 		} catch (cause) {
 			if (version.current !== token || !mounted.current) return;
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		}
 	};
 
@@ -80,7 +81,7 @@ export function ExtensionsView({ active }: { active: boolean }) {
 			}
 			await refresh();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(failureText(cause));
 		} finally {
 			if (mounted.current) setReloading(false);
 		}
@@ -106,7 +107,7 @@ export function ExtensionsView({ active }: { active: boolean }) {
 				setError(`${result.busy.length} 个会话正在运行，下一次运行前不会重新加载扩展。`);
 			}
 		} catch (cause) {
-			if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause));
+			if (mounted.current) setError(failureText(cause));
 		} finally {
 			if (mounted.current) setSaving(null);
 		}
@@ -164,7 +165,7 @@ export function ExtensionsView({ active }: { active: boolean }) {
 }
 
 function groupByKind(extensions: ExtensionInfo[]): Array<{ kind: ExtensionKind; extensions: ExtensionInfo[] }> {
-	const kinds: ExtensionKind[] = ["package", "local", "host", "builtin"];
+	const kinds: ExtensionKind[] = ["package", "local", "builtin"];
 	return kinds
 		.map((kind) => ({ kind, extensions: extensions.filter((extension) => extension.kind === kind) }))
 		.filter((group) => group.extensions.length > 0);
@@ -297,11 +298,9 @@ function ExtensionRow({
 							<div className="flex gap-2">
 								<span className="w-12 shrink-0 text-muted-foreground/45">开关</span>
 								<span>
-									{extension.kind === "host"
-										? "Milo 自带的扩展，代码写死在宿主里。"
-										: extension.scope === "temporary"
-											? "本次运行临时加载（-e），改设置对它无效。"
-											: "这个来源没有可写的过滤项。"}
+									{extension.scope === "temporary"
+										? "本次运行临时加载（-e），改设置对它无效。"
+										: "这个来源没有可写的过滤项。"}
 								</span>
 							</div>
 						</>

@@ -59,7 +59,8 @@ const READ_ONLY_TOOLS = new Set([
 	"task_complete",
 ]);
 
-const APPROVAL_TIMEOUT_MS = 5 * 60_000;
+/** How long a person has to answer before the call is refused. Also the inbox's countdown. */
+export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 
 /** `allowed`: tool names allowed everywhere. `fullAccess`: workspaces that skip the ask entirely. */
 type ApprovalFile = { allowed: string[]; fullAccess: string[] };

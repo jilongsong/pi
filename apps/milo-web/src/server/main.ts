@@ -35,6 +35,7 @@ import {
 	automationPatchSchema,
 	schedulePreviewRequestSchema,
 } from "../contract/automations.ts";
+import { workbenchCardRequestSchema, workbenchInputDecisionSchema } from "../contract/workbench.ts";
 import {
 	mcpServerInputSchema,
 	mcpServerPatchSchema,
@@ -47,10 +48,17 @@ import { AutomationService } from "./automation-service.ts";
 import { AutomationStore } from "./automation-store.ts";
 import { AutomationScheduler } from "./scheduler.ts";
 import { McpSettings } from "./mcp-settings.ts";
+import { connectorToggleRequestSchema } from "../contract/connectors.ts";
 import { extensionToggleSchema } from "../contract/extensions.ts";
 import { Extensions } from "./extensions.ts";
+import { Connectors } from "./connectors.ts";
+import { callbackPage } from "./feishu/oauth.ts";
+import { FeishuConnector } from "./feishu/connector.ts";
 import { Skills } from "./skills.ts";
+import { WorkbenchService } from "./workbench-service.ts";
+import { WorkbenchStore } from "./workbench-store.ts";
 import { SessionHost, type HostedSession } from "./session-host.ts";
+import { suggestFor } from "./suggestions.ts";
 
 // The desktop shell launches this process with ELECTRON_RUN_AS_NODE=1. Keeping it
 // in our environment would make any worker the agent starts through
@@ -92,8 +100,18 @@ const mcp = new McpSettings({ host, onChange: () => host.broadcastGlobal({ kind:
 // open session's loader and offers the same reload the MCP page does.
 const skills = new Skills({ host });
 
+// The workbench reads what the host already holds: projects, sessions, task
+// contracts, pending approvals. It owns no state of its own.
+const workbench = new WorkbenchService({ host, store: automationStore, cards: new WorkbenchStore() });
+
 // Extensions are loaded when a session starts; the page reports that load.
 const extensions = new Extensions({ host });
+
+// The Feishu connector holds one long connection and one session per chat. It
+// starts only when its own config says enabled, and never blocks the server.
+const feishu = new FeishuConnector({ host });
+void feishu.start();
+const connectors = new Connectors({ feishu });
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -177,6 +195,31 @@ app.delete("/api/v1/projects", async (c) => {
 
 // Kept for clients that only need the effective default directory.
 app.get("/api/v1/workspace", (c) => c.json({ cwd: host.cwd, defaultPath: host.defaultPath }));
+
+// Workbench ------------------------------------------------------------------
+
+app.get("/api/v1/workbench/board", async (c) => c.json(await workbench.board()));
+
+/** Write one project card; the registry decides which paths exist. */
+app.post("/api/v1/workbench/projects", async (c) => {
+	const parsed = workbenchCardRequestSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: "请求格式不对" }, 400);
+	const projects = await host.projects();
+	if (!projects.projects.some((project) => project.path === parsed.data.path)) {
+		return c.json({ error: "这个目录不是已注册的项目" }, 404);
+	}
+	workbench.card(parsed.data.path, parsed.data.card);
+	host.broadcastGlobal({ kind: "workbench_changed" });
+	return c.json({ ok: true });
+});
+
+/** Answer a request from the workbench inbox; the session that asked decides. */
+app.post("/api/v1/inputs/:id/decide", async (c) => {
+	const parsed = workbenchInputDecisionSchema.safeParse(await c.req.json());
+	if (!parsed.success) return c.json({ error: "请求格式不对" }, 400);
+	const applied = host.decideInput(c.req.param("id"), parsed.data.decision);
+	return applied ? c.json({ ok: true }) : c.json({ error: "这条请求已经处理或已超时" }, 404);
+});
 
 app.post("/api/v1/sessions", async (c) => {
 	const parsed = createSessionRequestSchema.safeParse(await c.req.json().catch(() => ({})));
@@ -439,6 +482,19 @@ app.post("/api/v1/sessions/:id/thinking", async (c) => {
 		return c.json({ ok: true, level, snapshot: (await host.ensure(c.req.param("id"))).snapshot() });
 	} catch (error) {
 		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+/**
+ * What an empty conversation should offer, derived from the session's directory.
+ * Nothing is stored: the answer follows the files, so it is right after a clone.
+ */
+app.get("/api/v1/sessions/:id/suggestions", async (c) => {
+	try {
+		const hosted = await host.ensure(c.req.param("id"));
+		return c.json(suggestFor(hosted.cwd));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 404);
 	}
 });
 
@@ -864,6 +920,73 @@ app.post("/api/v1/session/thinking", async (c) => {
 	}
 });
 
+// Connectors -----------------------------------------------------------------
+
+app.get("/api/v1/connectors", (c) => c.json({ connectors: connectors.list() }));
+
+app.get("/api/v1/connectors/:id", (c) => {
+	const detail = connectors.driver(c.req.param("id"))?.detail();
+	if (!detail) return c.json({ error: "没有这个连接器" }, 404);
+	return c.json(detail);
+});
+
+app.put("/api/v1/connectors/:id", async (c) => {
+	const driver = connectors.driver(c.req.param("id"));
+	if (!driver) return c.json({ error: "没有这个连接器" }, 404);
+	const body = await c.req.json().catch(() => null);
+	try {
+		// The driver validates: a patch is connector-specific, so this route is the
+		// trust boundary and must not guess the shape.
+		return c.json(await driver.patch(body));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, errorMessage(error) === "请求格式不对" ? 400 : 500);
+	}
+});
+
+app.post("/api/v1/connectors/:id/toggle", async (c) => {
+	const driver = connectors.driver(c.req.param("id"));
+	if (!driver) return c.json({ error: "没有这个连接器" }, 404);
+	const parsed = connectorToggleRequestSchema.safeParse(await c.req.json().catch(() => null));
+	if (!parsed.success) return c.json({ error: "请求格式不对" }, 400);
+	try {
+		return c.json(await driver.setEnabled(parsed.data.enabled));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 500);
+	}
+});
+
+app.post("/api/v1/connectors/:id/oauth/start", (c) => {
+	const driver = connectors.driver(c.req.param("id"));
+	if (!driver?.authorizationUrl) return c.json({ error: "这个连接器不需要授权" }, 404);
+	try {
+		return c.json({ url: driver.authorizationUrl() });
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, 400);
+	}
+});
+
+/** The provider redirects the browser here, so this answers with a page, not JSON. */
+app.get("/api/v1/connectors/:id/oauth/callback", async (c) => {
+	const driver = connectors.driver(c.req.param("id"));
+	if (!driver?.completeAuthorization) return c.html(callbackPage(false, "这个连接器不支持授权。"), 404);
+	const code = c.req.query("code") ?? "";
+	const state = c.req.query("state") ?? "";
+	if (code.length === 0 || state.length === 0) return c.html(callbackPage(false, "回调缺少 code 或 state。"), 400);
+	const result = await driver.completeAuthorization(code, state);
+	return c.html(callbackPage(result.ok, result.message), result.ok ? 200 : 400);
+});
+
+app.post("/api/v1/connectors/:id/test", async (c) => {
+	const driver = connectors.driver(c.req.param("id"));
+	if (!driver) return c.json({ error: "没有这个连接器" }, 404);
+	const body = await c.req.json().catch(() => null);
+	try {
+		return c.json(await driver.test(body));
+	} catch (error) {
+		return c.json({ error: errorMessage(error) }, errorMessage(error) === "请求格式不对" ? 400 : 500);
+	}
+});
+
 // Static page ---------------------------------------------------------------
 
 // The desktop build serves the built SPA from the same origin as the API, so the
@@ -890,6 +1013,7 @@ const httpServer = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, (inf
 
 async function shutdown(): Promise<void> {
 	scheduler.stop();
+	feishu.stop();
 	try {
 		await host.dispose();
 	} catch {

@@ -1,16 +1,17 @@
 // The conversation column. Everything sits on the white island and scrolls from
 // under the toolbar; the composer below owns the only glass. Follow-to-bottom
 // eases toward the newest content while the user stays pinned.
-import { ArrowDown } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { UiMessage } from "../../contract/events.ts";
+import { ArrowDown, ChevronsUp } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { UiImage, UiMessage } from "../../contract/events.ts";
+import { threadWindow, TURNS_PER_PAGE } from "../lib/thread-window.ts";
 import { cn } from "../lib/utils.ts";
 import { useStore } from "../store.ts";
 import { AssistantTurn } from "./AssistantTurn.tsx";
 import { TreeDialog } from "./TreeDialog.tsx";
 import { UserBubble } from "./UserBubble.tsx";
 
-type ToolResult = { text: string; isError: boolean; patch?: string };
+type ToolResult = { text: string; isError: boolean; patch?: string; images: UiImage[] };
 
 /** True when there is anything to scroll at all; a short thread is always "latest". */
 function isScrollable(element: HTMLElement): boolean {
@@ -26,6 +27,7 @@ function collectResults(messages: UiMessage[]): Map<string, ToolResult> {
 				results.set(block.toolCallId, {
 					text: block.text,
 					isError: block.isError,
+					images: block.images,
 					...(block.patch ? { patch: block.patch } : {}),
 				});
 			}
@@ -70,10 +72,21 @@ export function Thread() {
 	const following = useRef(false);
 	const [pinned, setPinned] = useState(true);
 	const [treeOpen, setTreeOpen] = useState(false);
+	// How many older turns the reader asked for on top of the initial window.
+	const [revealed, setRevealed] = useState(0);
+	const sessionId = useStore((state) => state.sessionId);
 
 	const results = useMemo(() => collectResults(messages), [messages]);
 	const turns = useMemo(() => groupTurns(messages), [messages]);
 	const lastId = messages[messages.length - 1]?.id;
+
+	// A different session starts at its own recent end, not at the previous
+	// session's expansion state.
+	useEffect(() => {
+		setRevealed(0);
+	}, [sessionId]);
+
+	const { visible, hidden: hiddenTurns } = threadWindow(turns, revealed);
 
 	// A delta can add a whole paragraph in one paint. Jumping scrollTop per delta
 	// makes the content hop; ease toward the bottom instead. The bottom is
@@ -171,13 +184,44 @@ export function Thread() {
 		follow();
 	};
 
+	// Expanding above the viewport must not move what the reader is looking at.
+	// Keeping the distance to the bottom constant does exactly that: the new turns
+	// grow scrollHeight by their own height, and the scroll follows it.
+	const anchorBottom = useRef<number | null>(null);
+	useLayoutEffect(() => {
+		const element = scroller.current;
+		if (!element || anchorBottom.current === null) return;
+		element.scrollTop = element.scrollHeight - anchorBottom.current;
+		anchorBottom.current = null;
+	}, [revealed]);
+
+	const revealEarlier = (): void => {
+		const element = scroller.current;
+		if (element) anchorBottom.current = element.scrollHeight - element.scrollTop;
+		setRevealed((value) => value + TURNS_PER_PAGE);
+	};
+
 	const openBranch = useCallback(() => setTreeOpen(true), []);
 
 	return (
 		<div className="relative flex min-h-0 flex-1 flex-col">
 			<div ref={scroller} onScroll={onScroll} className="flex-1 overflow-y-auto">
 				<div className={cn("mx-auto w-full max-w-[1040px] px-6 pb-8", task ? "pt-12" : "pt-6")}>
-					{turns.map((turn, index) => {
+					{hiddenTurns > 0 ? (
+						<div className="flex justify-center pb-5">
+							<button
+								type="button"
+								onClick={revealEarlier}
+								title={`还有 ${hiddenTurns} 个更早的回合`}
+								className="flex h-7 items-center gap-1 rounded-full border border-border px-2.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
+							>
+								<ChevronsUp className="size-3" />
+								显示更早的 {Math.min(hiddenTurns, TURNS_PER_PAGE)} 个回合
+							</button>
+						</div>
+					) : null}
+					{visible.map((turn, offset) => {
+						const index = hiddenTurns + offset;
 						const first = turn.messages[0];
 						if (!first) return null;
 						if (first.role === "user") {

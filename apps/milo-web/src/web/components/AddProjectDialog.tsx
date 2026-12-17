@@ -15,6 +15,7 @@ import {
 	DialogTitle,
 } from "../ui/components/dialog.tsx";
 import { Input } from "../ui/components/input.tsx";
+import { failureText } from "../lib/failure.ts";
 import { useStore } from "../store.ts";
 
 export function AddProjectDialog({
@@ -65,7 +66,7 @@ export function AddProjectDialog({
 			setError(null);
 			onOpenChange(false);
 		} catch (cause) {
-			setLocalError(cause instanceof Error ? cause.message : String(cause));
+			setLocalError(failureText(cause));
 		} finally {
 			setBusy(false);
 		}

@@ -8,6 +8,7 @@ import { MAX_PROMPT_IMAGES } from "../../contract/api.ts";
 import { abortTurn, fetchSnapshot, sendPrompt } from "../api.ts";
 import { type Attachment, promptImagesOf, readImageFiles } from "../lib/attachments.ts";
 import { currentBrowserContext } from "../lib/browser-context.ts";
+import type { Failure } from "../lib/failure.ts";
 import { cn } from "../lib/utils.ts";
 import { type Notice, useStore } from "../store.ts";
 import { AccessControl } from "./AccessControl.tsx";
@@ -46,6 +47,8 @@ export function Composer() {
 	const connection = useStore((state) => state.connection);
 	const error = useStore((state) => state.error);
 	const setError = useStore((state) => state.setError);
+	const reconnect = useStore((state) => state.reconnect);
+	const retryBootstrap = useStore((state) => state.retryBootstrap);
 	const notices = useStore((state) => state.notices);
 	const pushNotice = useStore((state) => state.pushNotice);
 	const models = useStore((state) => state.models);
@@ -80,7 +83,7 @@ export function Composer() {
 			await abortTurn(sessionId);
 		} catch (cause) {
 			setStopping(false);
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 			// A stale session id (the server restarted, the session was deleted) cannot
 			// be aborted; reloading what the page shows is the only way back in sync.
 			void fetchSnapshot(sessionId)
@@ -120,7 +123,7 @@ export function Composer() {
 			});
 			setError(null);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 			setDraft(value);
 			setAttachments(pending);
 		} finally {
@@ -152,17 +155,15 @@ export function Composer() {
 			<div className="relative mx-auto w-full max-w-[1040px] px-6">
 				<ApprovalBar />
 				<QueueBar />
-				{connection !== "open" ? (
-					<div className="mb-2 flex items-center gap-1.5 text-[11px] leading-5 text-muted-foreground">
-						<span className="size-1.5 animate-pulse rounded-full bg-running-text" />
-						连接中，正在恢复会话…
-					</div>
-				) : null}
+				<ConnectionNotice connection={connection} onRetry={reconnect} />
 				{error ? (
-					<div className="mb-2 flex items-start gap-1.5 text-[12px] leading-5 text-destructive">
-						<AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-						<span className="break-words">{error}</span>
-					</div>
+					<FailureNotice
+						failure={error}
+						// Before the first session exists only the bootstrap can help;
+						// afterwards the stream and its snapshot are what to restart.
+						onRetry={error.retryable ? (sessionId ? reconnect : retryBootstrap) : undefined}
+						onDismiss={() => setError(null)}
+					/>
 				) : null}
 				{notices.map((notice) => (
 					<NoticeLine key={notice.id} notice={notice} />
@@ -270,6 +271,84 @@ export function Composer() {
 					</div>
 				</div>
 			</div>
+		</div>
+	);
+}
+
+/**
+ * A reconnect that finishes quickly must not blink a warning: the line appears
+ * only after the connection has been down long enough to be worth mentioning.
+ */
+function ConnectionNotice({
+	connection,
+	onRetry,
+}: {
+	connection: "connecting" | "open" | "closed";
+	onRetry: () => void;
+}) {
+	const [visible, setVisible] = useState(false);
+	useEffect(() => {
+		if (connection === "open") {
+			setVisible(false);
+			return;
+		}
+		const timer = window.setTimeout(() => setVisible(true), 800);
+		return () => window.clearTimeout(timer);
+	}, [connection]);
+	if (!visible) return null;
+	return (
+		<div className="animate-rise mb-2 flex items-center gap-1.5 text-[11px] leading-5 text-muted-foreground">
+			<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-running-text" />
+			<span className="min-w-0 flex-1">正在重新连接会话，连上后会补齐这段消息。</span>
+			<button
+				type="button"
+				onClick={onRetry}
+				className="shrink-0 rounded-full px-1.5 text-[11px] text-foreground/70 transition-colors hover:bg-secondary hover:text-foreground"
+			>
+				重试
+			</button>
+		</div>
+	);
+}
+
+/** A failure with what to do about it; the wording comes from lib/failure.ts. */
+function FailureNotice({
+	failure,
+	onRetry,
+	onDismiss,
+}: {
+	failure: Failure;
+	onRetry?: (() => void) | undefined;
+	onDismiss: () => void;
+}) {
+	return (
+		<div className="animate-rise mb-2 flex items-start gap-2 rounded-[10px] border border-border/70 bg-secondary/40 px-2.5 py-2">
+			<AlertCircle className="mt-0.5 size-3.5 shrink-0 text-destructive-text" />
+			<div className="min-w-0 flex-1">
+				<p className="text-[12px] font-medium leading-5 text-foreground/90">{failure.title}</p>
+				{failure.detail ? (
+					<p className="mt-0.5 break-words text-[11.5px] leading-[18px] text-muted-foreground">
+						{failure.detail}
+					</p>
+				) : null}
+			</div>
+			{onRetry ? (
+				<button
+					type="button"
+					onClick={onRetry}
+					className="shrink-0 rounded-full bg-surface px-2 py-1 text-[11px] leading-4 text-foreground/80 shadow-[inset_0_0_0_1px_var(--border)] transition-colors hover:text-foreground"
+				>
+					重试
+				</button>
+			) : null}
+			<button
+				type="button"
+				aria-label="关闭提示"
+				onClick={onDismiss}
+				className="grid size-5 shrink-0 place-items-center rounded-[5px] text-muted-foreground/60 transition-colors hover:bg-secondary hover:text-foreground"
+			>
+				<X className="size-3" />
+			</button>
 		</div>
 	);
 }

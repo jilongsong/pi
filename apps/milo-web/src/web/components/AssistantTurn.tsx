@@ -4,7 +4,7 @@
 // between every step.
 import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, ListTree, RefreshCw, Square } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import type { UiBlock, UiMessage } from "../../contract/events.ts";
+import type { UiBlock, UiImage, UiMessage } from "../../contract/events.ts";
 import { regenerate, sendPrompt } from "../api.ts";
 import { currentBrowserContext } from "../lib/browser-context.ts";
 import { useSessionActions } from "../lib/useSessionActions.ts";
@@ -19,7 +19,7 @@ type ToolStatusMap = Record<
 	string,
 	{ state: "running" | "ok" | "error"; durationMs?: number; patch?: string; output?: string }
 >;
-type ToolResultMap = Map<string, { text: string; isError: boolean; patch?: string }>;
+type ToolResultMap = Map<string, { text: string; isError: boolean; patch?: string; images: UiImage[] }>;
 
 type Segment = { kind: "prose"; text: string } | { kind: "tools"; steps: ToolStep[] };
 
@@ -80,6 +80,7 @@ function buildTurn(
 				// History carries the patch on the toolResult block; a live turn
 				// carries it on the tool_end event.
 				patch: result?.patch ?? status?.patch,
+				images: result?.images,
 			};
 			const last = segments[segments.length - 1];
 			if (last?.kind === "tools") last.steps.push(step);
@@ -144,7 +145,7 @@ function AssistantTurnView({
 				browserContext: currentBrowserContext(),
 			});
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		}
 	};
 

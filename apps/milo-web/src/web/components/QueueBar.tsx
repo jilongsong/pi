@@ -23,7 +23,7 @@ export function QueueBar() {
 		try {
 			loadCurrent(await clearQueue(sessionId));
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		}
 	};
 

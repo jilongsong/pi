@@ -1,11 +1,11 @@
 // The content island's toolbar: new session and the sidebar toggle on the left,
-// then the session title with its actions; the right edge owns the utility panel
-// toggle (and settings while the rail is hidden). No bottom border; the island
-// itself is the surface, so a rule here would only add noise.
-import { BrowserToggleButton } from "agent-browser/ui";
+// then the session title with its actions. The right-hand surfaces (browser and
+// utility panel) share one toggle at the island's corner: a second entry point
+// here would only ask which of the two is the real one.
+// No bottom border; the island itself is the surface, so a rule would add noise.
 import { ChevronLeft, PanelLeft, PanelLeftClose, Plus, Settings } from "lucide-react";
 import type { SessionSummary } from "../../contract/api.ts";
-import { firstUserText, truncate } from "../lib/session.ts";
+import { firstUserText, sessionTitle, truncate } from "../lib/session.ts";
 import { useSessionActions } from "../lib/useSessionActions.ts";
 import { useStore } from "../store.ts";
 import { SessionMenu } from "./SessionMenu.tsx";
@@ -38,8 +38,7 @@ export function SessionBar({
 	const persisted = useStore((state) => state.persisted);
 	const { busy, create } = useSessionActions();
 
-	const sessionTitle = truncate(sessionName?.trim() || firstUserText(messages) || "新会话", 32);
-	const title = override ?? sessionTitle;
+	const title = override ?? truncate(sessionTitle(sessionName?.trim() || firstUserText(messages)), 32);
 	const summary: SessionSummary = sessions.find((session) => session.id === sessionId) ?? {
 		id: sessionId,
 		title,
@@ -104,12 +103,7 @@ export function SessionBar({
 				<h1 className="min-w-0 truncate text-[13px] font-semibold leading-5 tracking-[-0.01em]">{title}</h1>
 			</div>
 
-			{override ? null : (
-				<>
-					<BrowserToggleButton />
-					<SessionMenu session={summary} className="opacity-100" />
-				</>
-			)}
+			{override ? null : <SessionMenu session={summary} className="opacity-100" />}
 
 		</header>
 	);

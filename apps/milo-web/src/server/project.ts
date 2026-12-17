@@ -139,7 +139,11 @@ export function toUiMessage(
 		options.createdAt ?? (typeof record.timestamp === "number" ? record.timestamp : Date.now());
 
 	if (role === "toolResult") {
-		const blocks = toBlocks(record.content, { kind: "placeholder" });
+		// A tool result can carry images (a screenshot, a chart). They follow the
+		// same projection as a user message's: inline for the live turn, a
+		// transcript reference after a reload, so the snapshot stays small.
+		const content = toBlocks(record.content, images, entryId);
+		const attached = content.flatMap((block) => (block.type === "image" ? [block.image] : []));
 		const patch = readPatch(record.details);
 		return {
 			id,
@@ -150,7 +154,8 @@ export function toUiMessage(
 					type: "toolResult",
 					toolCallId: String(record.toolCallId ?? ""),
 					isError: Boolean(record.isError),
-					text: textOf(blocks),
+					text: textOf(content),
+					images: attached,
 					...(patch ? { patch } : {}),
 				},
 			],

@@ -52,7 +52,7 @@ export function ProjectMenu({
 			setProjects(await updateProject({ path: project.path, ...patch }));
 			setError(null);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		} finally {
 			setBusy(false);
 		}
@@ -68,7 +68,7 @@ export function ProjectMenu({
 			setSessions(list.sessions);
 			setError(null);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			setError(cause);
 		} finally {
 			setBusy(false);
 		}
